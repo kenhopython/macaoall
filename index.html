@@ -1,0 +1,3870 @@
+<!DOCTYPE html>
+<html lang="zh-MO">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>澳門智慧巴士 - 語音報站監控系統</title>
+    <style>
+        :root {
+            --primary-neon: #00e676; 
+            --urgent-red: #ff5252;
+            --bg-dark: #05070a;
+            --panel-bg: rgba(30, 36, 48, 0.95);
+            --text-main: #ffffff;
+            --text-sub: #b0b8c4;
+            --radius-lg: 24px;
+            --led-yellow: #ffea00; /* 新增 LED 黃色，用於報站 */
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            font-family: 'Segoe UI', "Microsoft JhengHei", sans-serif;
+            overflow: hidden;
+        }
+
+        .bg-grid {
+            position: fixed; width: 100vw; height: 100vh;
+            background-image: linear-gradient(rgba(0, 230, 118, 0.05) 1px, transparent 1px),
+                              linear-gradient(90deg, rgba(0, 230, 118, 0.05) 1px, transparent 1px);
+            background-size: 50px 50px; z-index: -1;
+        }
+
+        .dashboard {
+            display: flex; width: 100vw; height: 100vh;
+            padding: 20px; gap: 20px; box-sizing: border-box;
+        }
+
+        /* --- 左側列表 --- */
+        .sidebar {
+            width: 320px;
+            background: var(--panel-bg);
+            border-radius: var(--radius-lg);
+            border: 1px solid rgba(255,255,255,0.1);
+            display: flex; flex-direction: column;
+            backdrop-filter: blur(15px);
+            flex-shrink: 0;
+        }
+
+        .sidebar-title {
+            padding: 20px; border-bottom: 1px solid rgba(255,255,255,0.1);
+            font-size: 1.1rem; font-weight: bold; color: var(--primary-neon);
+            letter-spacing: 2px; text-align: center;
+        }
+
+        .route-list { 
+            flex-grow: 1; overflow-y: auto; padding: 10px;
+        }
+        
+        .route-list::-webkit-scrollbar { width: 6px; }
+        .route-list::-webkit-scrollbar-thumb { background: rgba(0, 230, 118, 0.2); border-radius: 10px; }
+
+        .route-item {
+            position: relative;
+            padding: 15px; margin-bottom: 8px;
+            background: rgba(255,255,255,0.03);
+            border-radius: 12px; cursor: pointer;
+            display: flex; align-items: center; justify-content: space-between;
+            transition: all 0.3s;
+            border: 1px solid transparent;
+        }
+
+        .route-item:hover { background: rgba(255,255,255,0.08); transform: translateX(5px); }
+        .route-item.active {
+            background: rgba(0, 230, 118, 0.15);
+            border: 1px solid rgba(0, 230, 118, 0.5);
+        }
+
+        .r-num { font-size: 1.4rem; font-weight: 900; color: var(--text-sub); width: 60px;}
+        .active .r-num { color: var(--primary-neon); text-shadow: 0 0 10px rgba(0, 230, 118, 0.5); }
+        .r-dest { text-align: right; font-size: 0.8rem; color: var(--text-sub); flex-grow: 1;}
+        .active .r-dest { color: #fff; }
+
+        /* --- 右側面板 --- */
+        .main-panel {
+            flex-grow: 1; background: var(--panel-bg);
+            border-radius: var(--radius-lg); display: flex; flex-direction: column;
+            border: 1px solid rgba(255,255,255,0.1); overflow: hidden;
+            backdrop-filter: blur(15px);
+            position: relative;
+        }
+
+        /* 新增：報站大屏區域 */
+        .announcement-board {
+            background: #000;
+            border-bottom: 2px solid var(--primary-neon);
+            padding: 30px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 30px rgba(0, 230, 118, 0.1);
+            position: relative;
+        }
+
+        .board-header {
+            display: flex; justify-content: space-between; width: 100%; align-items: center;
+            margin-bottom: 20px; border-bottom: 1px solid #333; padding-bottom: 10px;
+        }
+
+        .route-info-large {
+            font-size: 3rem; font-weight: 900; color: var(--primary-neon);
+            text-shadow: 0 0 20px rgba(0,230,118,0.4);
+        }
+
+        .direction-tag {
+            background: #222; color: #fff; padding: 5px 15px; border-radius: 4px;
+            font-family: monospace; border: 1px solid #555;
+        }
+
+        .next-stop-label { color: var(--led-yellow); font-size: 1.5rem; letter-spacing: 3px; margin-bottom: 5px;}
+        
+        .next-stop-name { 
+            font-size: 5rem; font-weight: bold; color: #fff; 
+            text-align: center; line-height: 1.2;
+            text-shadow: 0 0 10px rgba(255,255,255,0.5);
+        }
+
+        .status-msg {
+            margin-top: 15px; font-size: 1.8rem; color: var(--text-sub);
+            display: flex; align-items: center; gap: 10px;
+        }
+
+        /* 控制按鈕區 */
+        .controls {
+            display: flex; gap: 15px; margin-top: 20px;
+        }
+
+        .ctrl-btn {
+            background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+            color: #fff; padding: 10px 20px; border-radius: 8px; cursor: pointer;
+            font-size: 1rem; transition: 0.3s; display: flex; align-items: center; gap: 8px;
+        }
+        .ctrl-btn:hover { background: rgba(255,255,255,0.2); }
+        .ctrl-btn.active-voice { background: var(--primary-neon); color: #000; border-color: transparent; box-shadow: 0 0 15px var(--primary-neon); font-weight: bold;}
+        .ctrl-btn.nav { background: #333; }
+
+        /* 時間軸區域 */
+        .timeline-container {
+            flex-grow: 1; overflow-x: auto; display: flex; align-items: center;
+            padding: 0 50px; scroll-behavior: smooth;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.2), transparent);
+        }
+
+        .track { display: flex; align-items: center; position: relative; padding-bottom: 40px; min-width: 100%; }
+        .track::before {
+            content: ''; position: absolute; top: 40px; left: 0; right: 0;
+            height: 4px; background: rgba(255,255,255,0.1); z-index: 1;
+        }
+
+        .stop { position: relative; z-index: 2; min-width: 180px; display: flex; flex-direction: column; align-items: center; }
+        
+        .dot {
+            width: 20px; height: 20px; background: #1a1f2b;
+            border: 4px solid #444; border-radius: 50%;
+            margin: 30px 0; transition: all 0.5s;
+            position: relative;
+        }
+
+        /* 已過站樣式 */
+        .stop.passed .dot { background: #444; border-color: #222; }
+        .stop.passed .stop-name { color: #555; }
+        
+        /* 當前站/下一站樣式 */
+        .stop.active .dot { 
+            background: var(--primary-neon); border-color: #fff; 
+            transform: scale(1.5); box-shadow: 0 0 20px var(--primary-neon);
+        }
+        .stop.active.bus-here::after {
+            content: '🚌'; position: absolute; top: -45px; left: 50%; transform: translateX(-50%);
+            font-size: 2.5rem; filter: drop-shadow(0 0 10px var(--primary-neon));
+            animation: bounce 1s infinite;
+        }
+
+        .stop-name { 
+            font-size: 1.1rem; color: var(--text-sub); text-align: center; 
+            width: 160px; transition: 0.3s; margin-top: 10px;
+        }
+        .active .stop-name { color: #fff; font-weight: bold; font-size: 1.3rem; }
+        
+        @keyframes bounce { 
+            0%, 100% { transform: translateX(-50%) translateY(0); }
+            50% { transform: translateX(-50%) translateY(-10px); } 
+        }
+
+        .footer-bar { 
+            padding: 15px 30px; background: rgba(0,0,0,0.5); 
+            display: flex; justify-content: space-between; align-items: center; 
+            border-top: 1px solid rgba(255,255,255,0.1);
+        }
+    </style>
+</head>
+<body>
+
+<div class="bg-grid"></div>
+
+<div class="dashboard">
+    <!-- 左側：路線列表 (保留原有邏輯) -->
+    <div class="sidebar">
+        <div class="sidebar-title">MACAU BUS MONITOR</div>
+        <div class="route-list" id="sidebarList">
+            <!-- 由 JavaScript 動態生成 -->
+        </div>
+    </div>
+
+    <!-- 右側：主面板 -->
+    <div class="main-panel">
+        
+        <!-- 新增：報站大屏 -->
+        <div class="announcement-board">
+            <div class="board-header">
+                <div>
+                    <span id="displayRouteNum" class="route-info-large">1</span>
+                    <span class="direction-tag" id="displayDirection">往 媽閣</span>
+                </div>
+                
+                <div class="controls">
+                    <button class="ctrl-btn nav" onclick="manualPrev()">⏮ 上一站</button>
+                    <button class="ctrl-btn" id="voiceToggleBtn" onclick="toggleVoice()">🔊 語音: 關閉</button>
+                    <button class="ctrl-btn" id="autoPlayBtn" onclick="toggleAutoPlay()">⏸ 暫停模擬</button>
+                    <button class="ctrl-btn nav" onclick="manualNext()">下一站 ⏭</button>
+                    <button class="ctrl-btn" onclick="toggleDirection()">⇌ 換向</button>
+                </div>
+            </div>
+
+            <div class="next-stop-label">下一站 NEXT STOP</div>
+            <div class="next-stop-name" id="displayNextStop">---</div>
+            
+            <div class="status-msg" id="displayMsg">
+                車輛行駛中...
+            </div>
+        </div>
+
+        <!-- 路線時間軸 -->
+        <div class="timeline-container" id="scrollContainer">
+            <div class="track" id="stopTrack"></div>
+        </div>
+
+        <!-- 底部資訊 -->
+        <div class="footer-bar">
+            <div style="display: flex; gap: 20px; align-items: center;">
+                <div style="color: var(--primary-neon); display: flex; align-items: center; gap: 8px;">
+                    <span style="width: 8px; height: 8px; background: var(--primary-neon); border-radius: 50%; box-shadow: 0 0 10px var(--primary-neon);"></span>
+                    SYSTEM ONLINE
+                </div>
+                <div style="color: var(--text-sub); font-size: 0.9rem;" id="updateTime"></div>
+            </div>
+            <div id="stopCount" style="color: var(--text-sub); font-size: 0.9rem;"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- 1. 資料庫 (從你的檔案中提取，保持完整) ---
+    const busDatabase = {
+        "1": {
+            num: "1",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M1", name: "關閘總站(E車道)"}, {id: "M225", name: "看台街/騎士馬路"}, {id: "M229", name: "三角花園"},
+                {id: "M12", name: "北區警司處"}, {id: "M31", name: "白朗古/跑狗場"}, {id: "M16", name: "提督馬路/雅廉訪"},
+                {id: "M111", name: "昌明花園"}, {id: "M112", name: "沙梨頭/華寶工業大廈"}, {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "栢港停車場"}, {id: "M136", name: "粵通碼頭"}, {id: "M139", name: "司打口"},
+                {id: "M184", name: "河邊新街/街市"}, {id: "M188", name: "河邊新街/下環"}, {id: "M203", name: "媽閣廟站"},
+                {id: "M3", name: "媽閣交通樞紐"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M3", name: "媽閣交通樞紐"}, {id: "M198", name: "西灣湖景大馬路/媽閣碼頭"}, {id: "M183", name: "河邊新街/凱泉灣"},
+                {id: "M140", name: "河邊新街/李道巷"}, {id: "M137", name: "沙梨頭/華寶內港客運碼頭"}, {id: "M132", name: "十六浦"},
+                {id: "M129", name: "沙梨頭街市"}, {id: "M114", name: "沙梨頭海邊街"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M19", name: "白朗古將軍馬路"},{id: "M10", name: "台山街市"},{id: "M278", name: "巴波沙/李寶椿街"},
+                {id: "M1", name: "關閘總站(E車道)"}
+            ]}
+        },
+        "1A": {
+            num: "1A",
+            "to_A": { label: "往 新口岸/科英布拉街", stops: [
+                {id: "M120", name: "筷子基街/廣大中學"}, {id: "M108", name: "俾若翰街/綠楊花園"}, {id: "M60", name: "筷子基總站"},
+                {id: "M10", name: "台山街市"}, {id: "M27", name: "關閘馬路/三角花園"}, {id: "M29", name: "慕拉士馬路"},
+                {id: "M239", name: "外港碼頭"}, {id: "M254", name: "友誼馬路/行車天橋"}, { id: "M36", name: "華拉士巷" },
+                {id: "M48", name: "華拉士/飛通大廈" },{id: "M52", name: "漁翁街/勞工事務局" },{ id: "M239", name: "外港碼頭(B車道)" },
+                {id: "M254", name: "友誼馬路/行車天橋" },{id: "M241", name: "金蓮花廣場" },{ id: "M71", name: "廈門街/澳門理工大學" },
+                {id: "M156", name: "高美士/南國大廈" },{id: "M253", name: "宋玉生廣場/建興龍" },{id: "M250", name: "新口岸/柏嘉街" },
+                {id: "M252", name: "新口岸/科英布拉街" }
+            ]},
+            "to_B": { label: "往 筷子基街", stops: [
+                {id: "M252", name: "新口岸/科英布拉街"}, {id: "M161", name: "高美士/利澳"}, {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士/馬六甲街停車場"}, {id: "M52", name: "水塘北角/勞工事務局"}, {id: "M35", name: "堂信樓/華拉士政府綜合服務中心-1"},
+                {id: "M35", name: "慕拉士馬路/望善樓"},{id: "M28", name: "黑沙環馬路"}, {id: "M21", name: "拱形馬路/蓮峰廟"}, 
+                {id: "M12", name: "北區警司處"},{id: "M12", name: "青洲/嘉應花園"},{id: "M120", name: "筷子基街/廣大中學"}
+            ]}
+        },
+        "2": {
+            num: "2",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M214", name: "永寧廣場總站"},
+                {id: "M220", name: "祐漢街市"},
+                {id: "M224", name: "永康街/麗華"},
+                {id: "M30", name: "黑沙環第五街"},
+                {id: "M36", name: "慕拉士巷"},
+                {id: "M48", name: "慕拉士/飛通大廈"},
+                {id: "M47", name: "新雅馬路/母親會"},
+                {id: "M61/1", name: "二龍喉公園"},
+                {id: "M73/2", name: "得勝花園"},
+                {id: "M152", name: "塔石廣場"},
+                {id: "M146", name: "水坑尾/方圓廣場"},
+                {id: "M171/1", name: "中區/殷皇子馬路"},
+                {id: "M142", name: "新馬路/金碧坊"},
+                {id: "M136/1", name: "粵道碼頭"},
+                {id: "M139/2", name: "司打口"},
+                {id: "M184", name: "河邊新街/街市"},
+                {id: "M188", name: "河邊新街/下環"},
+                {id: "M203/1", name: "媽間廊站"},
+                {id: "M31/1", name: "媽間交通樞紐"}
+            ]},
+            "to_B": { label: "往 永寧廣場", stops: [
+                {id: "M31/1", name: "媽間交通樞紐"},
+                {id: "M98", name: "西灣湖景大馬路/媽閣碼頭"},
+                {id: "M83/2", name: "河邊新街/凱泉灣"},
+                {id: "M140/2", name: "河邊新街/李道巷"},
+                {id: "M137/1", name: "內港客運碼頭"},
+                {id: "M135/2", name: "新馬路/大豐"},
+                {id: "M167", name: "南灣大馬路/時代"},
+                {id: "M144/1", name: "水坑尾/天神巷"},
+                {id: "M76/1", name: "盧廉若公園"},
+                {id: "M59", name: "荷蘭花園"},
+                {id: "M45", name: "荷蘭圍栢惠"},
+                {id: "M46/2", name: "鮑思高球場"},
+                {id: "M54", name: "電力公司"},
+                {id: "M49", name: "望信樓/慕拉士政府綜合服務中心-1"},
+                {id: "M35/2", name: "慕拉士馬路/望善樓"},
+                {id: "M28/1", name: "黑沙環馬路"},
+                {id: "M227", name: "長壽大馬路/勝意樓"},
+                {id: "M244", name: "中心街"},
+                {id: "M214/2", name: "永寧廣場總站"}
+            ]}
+        },
+        "2A": {
+            num: "2A",
+            isLoop: true,
+            "to_A": { label: "東方明珠↺亞馬喇前地 (循環線)", stops: [
+                {"id": "M214", "name": "東方明珠總站"},
+                {"id": "M214", "name": "勞動節大馬路"},
+                {"id": "M220", "name": "東北大馬路/廣華"},
+                {"id": "M224", "name": "東北大馬路/東華"},
+                {"id": "M30", "name": "新雅馬路/母親會"},
+                {"id": "M36", "name": "慕拉士巷"},
+                {"id": "M48", "name": "慕拉士/飛通大廈"},
+                {"id": "M47", "name": "新雅馬路/母親會"},
+                {"id": "M61/1", "name": "二龍喉公園"},
+                {"id": "M73/2", "name": "得勝花園"},
+                {"id": "M152", "name": "塔石體育館"},
+                {"id": "M146", "name": "水坑尾/公共行政大樓"},
+                {"id": "M171/1", "name": "八角亭"},
+                {"id": "M142", "name": "亞馬喇前地(H車道)"},
+                {"id": "M136/1", "name": "約翰四世大馬路/馬統領街"},
+                {"id": "M139/2", "name": "水坑尾/天神巷"},
+                {"id": "M184", "name": "盧廉若公園"},
+                {id: "M59", name: "荷蘭花園"},
+                {id: "M45", name: "荷蘭圍栢惠"},
+                {id: "M46/2", name: "鮑思高球場"},
+                {id: "M54", name: "電力公司"},
+                {"id": "M188", "name": "東北大馬路/海濱"},
+                {"id": "M203/1", "name": "勞動節街/中葡職業技術學校"},
+                {"id": "M31/1", "name": "黑沙環中街/黑沙環衛生中心"},
+                {"id": "M214", "name": "東方明珠總站"}
+            ]}
+        },
+        "2AS": {
+            num: "2AS",
+            isLoop: true,
+            "to_A": { label: "黑沙環衛生中心↺亞馬喇前地 (循環線)", stops: [
+                {"id": "M231", "name": "馬場東大馬路/黑沙環衛生中心"},
+                {"id": "M219", "name": "勞動節大馬路"},
+                {"id": "M50", "name": "勞動節大馬路/廣華"},
+                {"id": "M172/16", "name": "亞馬喇前地(G 車道)"},
+                {"id": "M247", "name": "海上居"},
+                {"id": "M231", "name": "馬場東大馬路/黑沙環衛生中心"}
+            ]}
+        },
+        "3": {
+            num: "3",
+            "to_A": { label: "往 外港碼頭", stops: [
+                {"id": "M11-9", "name": "關間總站(D 車道)"},
+                {"id": "M7/1", "name": "關閘馬路"},
+                {"id": "M16/1", "name": "提督馬路/雅廉訪"},
+                {"id": "M111", "name": "昌明花園"},
+                {"id": "M112", "name": "沙梨頭/華寶工業大廈"},
+                {"id": "M127", "name": "海邊新街"},
+                {"id": "M125", "name": "相港停車場"},
+                {"id": "M135/2", "name": "新馬路/大豐"},
+                {"id": "M170/2", "name": "殷皇子馬路"},
+                {"id": "M69/2", "name": "葡京酒店"},
+                {"id": "M160/1", "name": "十月一號前地"},
+                {"id": "M158/2", "name": "北京街/假日酒店"},
+                {"id": "M161", "name": "高美士/利澳"},
+                {"id": "M70", "name": "澳門理工大學"},
+                {"id": "M118", "name": "高美士/馬六甲街停車場"},
+                {"id": "M239/9", "name": "外港碼頭(落客區)"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {"id": "M239/9", "name": "外港碼頭(A車道)"},
+                {"id": "M254", "name": "友誼馬路/行車天橋"},
+                {"id": "M241", "name": "金蓮花廣場"},
+                {"id": "M71", "name": "廈門街/澳門理工大學"},
+                {"id": "M155", "name": "東方拱門"},
+                {"id": "M157", "name": "治安警察局"},
+                {"id": "M173", "name": "約翰四世大馬路"},
+                {"id": "M134", "name": "新馬路/華僑"},
+                {"id": "M132/2", "name": "十六浦"},
+                {"id": "M129", "name": "沙梨頭街市"},
+                {"id": "M114", "name": "沙梨頭海邊街"},
+                {"id": "M113", "name": "提督/紅街市"},
+                {"id": "M14", "name": "蓮峰游泳池"},
+                {"id": "M8/2", "name": "巴波沙/新城市"},
+                {"id": "M1/9", "name": "關間總站(D 車道)"}
+            ]}
+        },
+        "3A": {
+            num: "3A",
+            isLoop: true,
+            "to_A": { label: "司打口 ↺ 關閘 (循環線)", stops: [
+                {"id": "M138", "name": "司打口總站"},
+            {"id": "M137/1", "name": "內港客運碼頭"},
+            {"id": "M135/2", "name": "新馬路/大豐"},
+            {"id": "M170/2", "name": "殷皇子馬路"},
+            {"id": "M172/9", "name": "亞馬喇前地(D 車道)"},
+            {"id": "M69/2", "name": "葡京酒店"},
+            {"id": "M159", "name": "總統酒店"},
+            {"id": "M262", "name": "城市日大馬路/波爾圖街"},
+            {"id": "M259", "name": "孫逸仙大馬路/金沙"},
+            {"id": "M255", "name": "馬六甲街"},
+            {"id": "M239/1", "name": "外港碼頭(B 車道)"},
+            {"id": "M254", "name": "友誼馬路/行車天橋"},
+            {"id": "M64", "name": "黑沙環新街/南華"},
+            {"id": "M206", "name": "黑沙環新街/建華"},
+            {"id": "M226", "name": "勞動節街/中葡職業技術學校"},
+            {"id": "M236", "name": "黑沙環中街/黑沙環衛生中心"},
+            {"id": "M9", "name": "關閘廣場"},
+            {"id": "M222/1", "name": "看台街"},
+            {"id": "M220", "name": "祐漢街市"},
+            {"id": "M219", "name": "勞動節大馬路"},
+            {"id": "M51", "name": "東北大馬路/廣華"},
+            {"id": "M233", "name": "東北大馬路/東華"},
+            {"id": "M48", "name": "慕拉士/飛通大廈"},
+            {"id": "M52", "name": "漁翁街/勞工事務局"},
+            {"id": "M239/2", "name": "外港碼頭(B 車道)"},
+            {"id": "M265", "name": "漁人碼頭會展中心"},
+            {"id": "M264", "name": "勵庭海景酒店"},
+            {"id": "M266", "name": "澳門科學館"},
+            {"id": "M257", "name": "新口岸/文化中心"},
+            {"id": "M251", "name": "捐血中心"},
+            {"id": "M263", "name": "仙德麗街"},
+            {"id": "M172/2", "name": "亞馬喇前地(A 車道)"},
+            {"id": "M171/1", "name": "中區/殷皇子馬路"},
+            {"id": "M142", "name": "新馬路/金碧坊"},
+            {"id": "M136/1", "name": "粵通碼頭"},
+            {"id": "M138", "name": "司打口總站"}
+            ]}
+        },
+        "3AX": {
+            num: "3AX",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 亞馬喇前地 (循環線)", stops: [
+                {"id": "M248", "name": "關關東側上落客區"},
+                {"id": "M50", "name": "勞動節大馬路/廣華"},
+                {"id": "M265", "name": "漁人碼頭會展中心"},
+                {"id": "M264", "name": "勵庭海景酒店"},
+                {"id": "M257", "name": "新口岸/文化中心"},
+                {"id": "M251", "name": "捐血中心"},
+                {"id": "M263", "name": "仙德麗街"},
+                {"id": "M172/16", "name": "亞馬蘭前地(G 車道)"},
+                {"id": "M160/2", "name": "十月一號前地"},
+                {"id": "M258", "name": "宋玉生廣場/東南亞"},
+                {"id": "M259", "name": "孫逸仙大馬路/金沙"},
+                {"id": "M64", "name": "黑沙環新街/南華"},
+                {"id": "M235/2", "name": "東北大馬路/保利達"},
+                {"id": "M247", "name": "海上居"},
+                {"id": "M248", "name": "關關東側上落客區"}
+            ]}
+        },
+        "3X": {
+            num: "3X",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 亞馬喇前地 (循環線)", stops: [
+                {"id": "M1/9", "name": "關間總站(D 車道)"},
+                {"id": "M7/1", "name": "關間馬路"},
+                {"id": "M16/1", "name": "提督馬路/雅廉訪"},
+                {"id": "M111", "name": "昌明花園"},
+                {"id": "M112", "name": "沙梨頭/華寶工業大廈"},
+                {"id": "M127", "name": "海邊新街"},
+                {"id": "M125", "name": "栢港停車場"},
+                {"id": "M135/2", "name": "新馬路/大豐"},
+                {"id": "M170/2", "name": "殷皇子馬路"},
+                {"id": "M172/6", "name": "亞馬喇前地(B 車道)"},
+                {"id": "M134", "name": "新馬路/華僑"},
+                {"id": "M132/2", "name": "十六浦"},
+                {"id": "M128", "name": "林茂/澳門遊艇會"},
+                {"id": "M108/1", "name": "俾若翰街/綠楊花園"},
+                {"id": "M60", "name": "青茂/何賢紳士馬路"},
+                {"id": "M1/9", "name": "關閘總站(D 車道)"}
+            ]}
+        },
+        "4": {
+            num: "4",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 新馬路 (循環線)", stops: [
+                { "id": "M26/2", "name": "筷子基總站" },
+                { "id": "M10", "name": "台山街市" },
+                { "id": "M16/2", "name": "提督馬路/雅廉訪" },
+                { "id": "M101", "name": "幸運閣" },
+                { "id": "M90", "name": "雅廉花園" },
+                { "id": "M73/2", "name": "得勝花園" },
+                { "id": "M152", "name": "塔石廣場" },
+                { "id": "M146", "name": "水坑尾/方圓廣場" },
+                { "id": "M173", "name": "約翰四世大馬路" },
+                { "id": "M134", "name": "新馬路/華僑" },
+                { "id": "M132/1", "name": "十六浦" },
+                { "id": "M129", "name": "沙梨頭街市" },
+                { "id": "M128", "name": "林茂/澳門遊艇會" },
+                { "id": "M130", "name": "林茂/運順新邨" },
+                { "id": "M26/2", "name": "筷子基總站" }
+            ]}
+        },
+        "5": {
+            num: "5",
+            isLoop: true,
+            "to_A": { label: "媽閣 ↺ 華大新村 (循環線)", stops: [
+                {"id": "M3/3", "name": "媽閣交通樞紐"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M183/2", "name": "河邊新街/凱泉灣"},
+                {"id": "M140/2", "name": "河邊新街/李道巷"},
+                {"id": "M137/1", "name": "內港客運碼頭"},
+                {"id": "M135/2", "name": "新馬路/大豐"},
+                {"id": "M167", "name": "南灣大馬路/時代"},
+                {"id": "M144/3", "name": "水坑尾/天神巷"},
+                {"id": "M76/2", "name": "盧廉若公園"},
+                {"id": "M84/1", "name": "高士德/培正"},
+                {"id": "M91", "name": "高士德/亞利鴉架街"},
+                {"id": "M14", "name": "蓮峰游泳池"},
+                {"id": "M284", "name": "華大新村"},
+                {"id": "M16/2", "name": "提督馬路/雅廉訪"},
+                {"id": "M98", "name": "高士德/連勝"},
+                {"id": "M88", "name": "高士德/賈伯樂"},
+                {"id": "M155", "name": "東方拱門"},
+                {"id": "M157", "name": "治安警察局"},
+                {"id": "M173", "name": "約翰四世大馬路"},
+                {"id": "M171/1", "name": "中區/殷皇子馬路"},
+                {"id": "M142", "name": "新馬路/金碧坊"},
+                {"id": "M136/1", "name": "粵通碼頭"},
+                {"id": "M139/2", "name": "司打口"},
+                {"id": "M184", "name": "河邊新街/街市"},
+                {"id": "M188", "name": "河邊新街/下環"},
+                {"id": "M203/1", "name": "媽閣廟站"},
+                {"id": "M3/3", "name": "媽閣交通樞紐"}
+            ]}
+        },
+        "5X": {
+            num: "5X",
+            isLoop: true,
+            "to_A": { label: "青洲坊 ↺ 皇朝 (循環線)", stops: [
+                {"id": "M2073", "name": "青洲坊總站(B車道)"},
+                {"id": "M22", "name": "青洲/聖德蘭學校"},
+                {"id": "M31", "name": "白朗古/跑狗場"},
+                {"id": "M271", "name": "市政狗房"},
+                {"id": "M105", "name": "望厦炮台"},
+                {"id": "M272", "name": "愉景花園"},
+                {"id": "M46/2", "name": "鮑思高球場"},
+                {"id": "M117", "name": "羅理基/馬六甲街"},
+                {"id": "M264", "name": "勵庭海景酒店"},
+                {"id": "M257", "name": "新口岸/文化中心"},
+                {"id": "M251", "name": "捐血中心"},
+                {"id": "M263", "name": "仙德麗街"},
+                {"id": "M69/1", "name": "葡京酒店"},
+                {"id": "M160/1", "name": "十月一號前地"},
+                {"id": "M158/2", "name": "北京街/假日酒店"},
+                {"id": "M243", "name": "何賢公園"},
+                {"id": "M91", "name": "高士德/亞利鴉架街"},
+                {"id": "M94", "name": "沙梨頭南街/蘭花前地"},
+                {"id": "M108/1", "name": "俾若翰街/綠楊花園"},
+                {"id": "M95/2", "name": "沙梨頭北街/筷子基北灣"},
+                {"id": "M20/3", "name": "青洲坊總站(B 車道)"}
+            ]}
+        },
+        "6A": {
+            num: "6A",
+            isLoop: true,
+            "to_A": { label: "永寧廣場 ↺ 山頂醫院 (循環線)", stops: [
+                {"id": "M214", "name": "永寧廣場總站"},
+                {"id": "M220", "name": "祐漢街市"},
+                {"id": "M224", "name": "永康街/麗華"},
+                {"id": "M30", "name": "黑沙環第五街"},
+                {"id": "M36", "name": "慕拉士巷"},
+                {"id": "M48", "name": "慕拉士/飛邁大廈"},
+                {"id": "M47", "name": "新雅馬路/母親會"},
+                {"id": "M61/1", "name": "二龍喉公園"},
+                {"id": "M84/2", "name": "高士德/塔正"},
+                {"id": "M99", "name": "高士德/紅街市"},
+                {"id": "M111", "name": "昌明花園"},
+                {"id": "M112", "name": "沙梨頭/華寶工業大廈"},
+                {"id": "M127", "name": "海邊新街"},
+                {"id": "M125", "name": "栢港停車場"},
+                {"id": "M135/2", "name": "新馬路/大豐"},
+                {"id": "M167", "name": "南灣大馬路/時代"},
+                {"id": "M16.4", "name": "八角亭"},
+                {"id": "M15.1", "name": "加思欄馬路"},
+                {"id": "M15.1", "name": "山頂醫院急診大樓"},
+                {"id": "M15.0", "name": "得勝斜路"},
+                {"id": "M14.5/1", "name": "愕斜巷/山頂醫院"},
+                {"id": "M16.5", "name": "加思欄/公共衛生專科大樓"},
+                {"id": "M20.2", "name": "南光大廈"},
+                {"id": "M15.7", "name": "治安警察局"},
+                {"id": "M17.3", "name": "約翰四世大馬路"},
+                {"id": "M13.4", "name": "新馬路/華僑"},
+                {"id": "M13.2/2", "name": "十六浦"},
+                {"id": "M12.9", "name": "沙梨頭街市"},
+                {"id": "M11.4", "name": "沙梨頭海邊街"},
+                {"id": "M11.3", "name": "提督/紅街市"},
+                {"id": "M9.8", "name": "高士德/連勝"},
+                {"id": "M8.8", "name": "高士德/賈伯樂"},
+                {"id": "M9.9", "name": "荷蘭花園"},
+                {"id": "M4.5", "name": "荷蘭園栢蕙"},
+                {"id": "M4.6/2", "name": "鮑思高球場"},
+                {"id": "M5.4", "name": "電力公司"},
+                {"id": "M5.6", "name": "望信樓/慕拉士政府綜合服務中心-2"},
+                {"id": "M35.2", "name": "慕拉土馬路/望善樓"},
+                {"id": "M28.1", "name": "黑沙環馬路"},
+                {"id": "M22.7", "name": "長壽大馬路/勝意樓"},
+                {"id": "M24.4", "name": "中心街"},
+                {"id": "M214", "name": "永寧廣場總站"}
+            ]}
+        },
+        "6B": {
+            num: "6B",
+            isLoop: true,
+            "to_A": { label: "凱泉灣 ↺ 山頂醫院 (循環線)", stops: [
+                {"id": "M1S5/2", "name": "凱泉灣總站"},
+                {"id": "M1S9/2", "name": "司打口"},
+                {"id": "M1S4", "name": "河邊新街/街市"},
+                {"id": "M1S8", "name": "河邊新街/下環"},
+                {"id": "M2Q3/1", "name": "媽閣廟站"},
+                {"id": "M2T7", "name": "西灣湖景大馬路/媽閣交通樞紐"},
+                {"id": "M1S7", "name": "半邊橙/迅發花園"},
+                {"id": "M1S6", "name": "西灣/大興大廈"},
+                {"id": "M1S2", "name": "民國馬路"},
+                {"id": "M1S1", "name": "燒灰爐"},
+                {"id": "M1S7", "name": "巴掌圍"},
+                {"id": "M1T2/9", "name": "亞馬喇前地(D 車道）"},
+                {"id": "M6S/2", "name": "葡京酒店"},
+                {"id": "M16-4", "name": "加思欄馬路"},
+                {"id": "M15-1", "name": "山頂醫院急診大樓"},
+                {"id": "M14-7", "name": "山頂醫院總結"},
+                {"id": "M16-5", "name": "加思欄/公共衛生專科大樓"},
+                {"id": "M15-7", "name": "治安警察局"},
+                {"id": "M17-24", "name": "亞馬喇前地(B 車道）"},
+                {"id": "M18-7", "name": "區華利前地"},
+                {"id": "M19-9", "name": "南灣湖景大馬路"},
+                {"id": "M19-8", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M1S5/2", "name": "凱泉灣總站"}
+            ]}
+        },
+        "7": {
+            num: "7",
+            "to_A": { label: "往 城市日前地", stops: [
+                {"id": "M2", "name": "東方明珠總站"},
+                {"id": "M232", "name": "勞動節街/裕華"},
+                {"id": "M246", "name": "永華街"},
+                {"id": "M224", "name": "永康街/麗華"},
+                {"id": "M33", "name": "俾利喇/望德樓"},
+                {"id": "M38", "name": "望賢樓"},
+                {"id": "M103", "name": "聖方濟各老人院"},
+                {"id": "M116", "name": "亞利鴉架街"},
+                {"id": "M81", "name": "歸僑總會"},
+                {"id": "M78", "name": "沙嘉都喇街"},
+                {"id": "M270/2", "name": "塔石體育館"},
+                {"id": "M153", "name": "水坑尾/公共行政大樓"},
+                {"id": "M173", "name": "約翰四世大馬路"},
+                {"id": "M69/2", "name": "葡京酒店"},
+                {"id": "M262", "name": "城市日大馬路/波爾圖街"}
+            ]},
+            "to_B": { label: "往 東方明珠", stops: [
+                {"id": "M268", "name": "城市日前地"},
+                {"id": "M263", "name": "仙德麗街"},
+                {"id": "M172/17", "name": "亞馬喇前地(H 車道)"},
+                {"id": "M261", "name": "約翰四世大馬路/馬統領街"},
+                {"id": "M100", "name": "水坑尾/高可寧大宅"},
+                {"id": "M75", "name": "高美士中葡中學"},
+                {"id": "M237", "name": "社會工作局"},
+                {"id": "M245", "name": "鏡湖醫院"},
+                {"id": "M87", "name": "連勝馬路"},
+                {"id": "M96", "name": "連勝馬路/高士德"},
+                {"id": "M106", "name": "雅廉訪/聖心"},
+                {"id": "M274", "name": "筷子基衛生中心"},
+                {"id": "M10", "name": "台山街市"},
+                {"id": "M27", "name": "關閘馬路/三角花園"},
+                {"id": "M227", "name": "長壽大馬路/勝意樓"},
+                {"id": "M220", "name": "祐漢街市"},
+                {"id": "M236", "name": "黑沙環中街/黑沙環衛生中心"},
+                {"id": "M2", "name": "東方明珠總站"}
+            ]}
+        },
+        "8": {
+            num: "8",
+            "to_A": { label: "往 回力", stops: [
+                {"id": "M267", "name": "工業園街"},
+                {"id": "M209/2", "name": "青洲總站"},
+                {"id": "M211", "name": "青洲/鴨涌河"},
+                {"id": "M25", "name": "青洲/自來水公司"},
+                {"id": "M22", "name": "青洲/聖德蘭學校"},
+                {"id": "M10", "name": "台山街市"},
+                {"id": "M16/2", "name": "提督馬路/雅廉訪"},
+                {"id": "M116", "name": "亞利鴉架街"},
+                {"id": "M81", "name": "歸僑總會"},
+                {"id": "M78", "name": "沙嘉都喇街"},
+                {"id": "M270/2", "name": "塔石體育館"},
+                {"id": "M153", "name": "水坑尾/公共行政大樓"},
+                {"id": "M168", "name": "八角亭"},
+                {"id": "M69/2", "name": "葡京酒店"},
+                {"id": "M159", "name": "總統酒店"},
+                {"id": "M262", "name": "城市日大馬路/波爾圖街"},
+                {"id": "M259", "name": "孫逸仙大馬路/金沙"},
+                {"id": "M62/2", "name": "回力"}
+            ]},
+            "to_B": { label: "往 工業園街", stops: [
+                {"id": "M62/2", "name": "回力"},
+                {"id": "M264", "name": "勵庭海景酒店"},
+                {"id": "M265", "name": "澳門學館"},
+                {"id": "M257", "name": "新口岸/文化中心"},
+                {"id": "M251", "name": "捐血中心"},
+                {"id": "M263", "name": "仙德麗街"},
+                {"id": "M160/1", "name": "十月一日前地"},
+                {"id": "M100", "name": "水坑尾/高可寧大宅"},
+                {"id": "M75", "name": "高美士中葡中學"},
+                {"id": "M237", "name": "杜會工作局"},
+                {"id": "M245", "name": "鏡湖醫院"},
+                {"id": "M119", "name": "永樂戲院"},
+                {"id": "M110", "name": "渡船街/婦聯"},
+                {"id": "M86", "name": "渡船街/俾利喇街"},
+                {"id": "M92", "name": "俾利喇/高士德"},
+                {"id": "M39", "name": "澳廣視"},
+                {"id": "M28/1", "name": "黑沙灣馬路"},
+                {"id": "M11", "name": "拱形馬路/蓮峰廟"},
+                {"id": "M12", "name": "北區警司處"},
+                {"id": "M21/1", "name": "青洲/嘉德花園"},
+                {"id": "M24", "name": "青洲/聖若瑟中學"},
+                {"id": "M208", "name": "青翠花園"},
+                {"id": "M267", "name": "工業園街"}
+            ]}
+        },
+        "8A": {
+            num: "8A",
+            isLoop: true,
+            "to_A": { label: "工業園街 ↺ 亞馬喇前地 (循環線)", stops: [
+                {"id": "M267", "name": "工業園街"},
+                {"id": "M209/2", "name": "青洲總站"},
+                {"id": "M211", "name": "青洲/鴨涌河"},
+                {"id": "M6", "name": "青茂/鴨涌河變電站"},
+                {"id": "M22", "name": "青洲/聖德蘭學校"},
+                {"id": "M10", "name": "台山街市"},
+                {"id": "M16/2", "name": "提督馬路/雅廉坊"},
+                {"id": "M101", "name": "幸運閣"},
+                {"id": "M90", "name": "雅廉花園"},
+                {"id": "M83", "name": "賈伯樂/培正"},
+                {"id": "M77", "name": "羅利老馬路"},
+                {"id": "M85", "name": "羅利老/得勝花園"},
+                {"id": "M270/2", "name": "塔石體育館"},
+                {"id": "M153", "name": "水坑尾/公共行政大樓"},
+                {"id": "M168", "name": "八角亭"},
+                {"id": "M172/3", "name": "亞馬蘭前地(A 車道)"},
+                {"id": "M171/1", "name": "中區/殷皇子馬路"},
+                {"id": "M134", "name": "新馬路/華僑"},
+                {"id": "M132/1", "name": "十六浦"},
+                {"id": "M200", "name": "沙欄仔"},
+                {"id": "M201", "name": "白鴿巢前地"},
+                {"id": "M121", "name": "連勝/鏡湖醫院"},
+                {"id": "M119", "name": "永樂戲院"},
+                {"id": "M113", "name": "提督/紅街市"},
+                {"id": "M94", "name": "沙梨頭南街/蘭花前地"},
+                {"id": "M95/2", "name": "沙梨頭北街/筷子基北灣"},
+                {"id": "M273", "name": "青茂/青葱大廈"},
+                {"id": "M208", "name": "青翠花園"},
+                {"id": "M267", "name": "工業園街"}
+            ]}
+        },
+        "9": {
+            num: "9",
+            isLoop: true,
+            "to_A": { label: "牧場街 ↺ 媽閣 (循環線)", stops: [
+                {"id": "M18/5", "name": "牧場街總站(B 車道)"},
+                {"id": "M15", "name": "街總社區服務大樓"},
+                {"id": "M15", "name": "台山中街"},
+                {"id": "M229", "name": "三角花園"},
+                {"id": "M16/2", "name": "提督馬路/雅廉訪"},
+                {"id": "M98", "name": "高士德/連勝"},
+                {"id": "M88", "name": "高士德/賈伯樂"},
+                {"id": "M73/2", "name": "得勝花園"},
+                {"id": "M270/2", "name": "塔石體育館"},
+                {"id": "M153", "name": "水坑尾/公共行政大樓"},
+                {"id": "M168", "name": "八角亭"},
+                {"id": "M172/4", "name": "亞馬喇前地(B 車道)"},
+                {"id": "M187", "name": "區華利前地"},
+                {"id": "M199", "name": "南灣湖景大馬路"},
+                {"id": "M193", "name": "民國馬路/西灣湖"},
+                {"id": "M194", "name": "西灣"},
+                {"id": "M196", "name": "半邊橙"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M190", "name": "河邊新街/媽閣"},
+                {"id": "M189", "name": "下環街市"},
+                {"id": "M180", "name": "風順堂街"},
+                {"id": "M166", "name": "西坑街"},
+                {"id": "M175", "name": "濠環酒店"},
+                {"id": "M192", "name": "民國馬路"},
+                {"id": "M181", "name": "燒灰爐"},
+                {"id": "M179", "name": "巴掌圍"},
+                {"id": "M68", "name": "葡京路"},
+                {"id": "M144/3", "name": "水坑尾/天神巷"},
+                {"id": "M76/2", "name": "盧廉若公園"},
+                {"id": "M84/1", "name": "高士德/培正"},
+                {"id": "M91", "name": "高士德/亞利鴉架街"},
+                {"id": "M19", "name": "白朗古將軍馬路"},
+                {"id": "M10", "name": "台山街市"},
+                {"id": "M278", "name": "巴波沙/李寶椿街"},
+                {"id": "M18/5", "name": "牧場街總站(B 車道)"}
+            ]}
+        },
+        "9A": {
+            num: "9A",
+            isLoop: true,
+            "to_A": { label: "青茂 ↺ 旅遊塔 (循環線)", stops: [
+                {"id": "M23", "name": "青茂/白朗古"},
+                {"id": "M4/2", "name": "鄭觀應公立學校"},
+                {"id": "M225", "name": "看台街/騎士馬路"},
+                {"id": "M229", "name": "三角花園"},
+                {"id": "M16/2", "name": "提督馬路/雅廉訪"},
+                {"id": "M98", "name": "高士德/連勝"},
+                {"id": "M88", "name": "高士德/賈伯樂"},
+                {"id": "M73/1", "name": "得勝花園"},
+                {"id": "M270/2", "name": "塔石體育館"},
+                {"id": "M153", "name": "水坑尾/公共行政大樓"},
+                {"id": "M168", "name": "八角亭"},
+                {"id": "M172/5", "name": "亞馬喇前地(B 車道)"},
+                {"id": "M187", "name": "區華利前地"},
+                {"id": "M199", "name": "南灣湖景大馬路"},
+                {"id": "M178", "name": "立法會前地"},
+                {"id": "M177", "name": "澳門旅遊塔"},
+                {"id": "M176", "name": "初級法院刑事大樓"},
+                {"id": "M181", "name": "燒灰爐"},
+                {"id": "M179", "name": "巴掌圍"},
+                {"id": "M68", "name": "葡京路"},
+                {"id": "M144/3", "name": "水坑尾/天神巷"},
+                {"id": "M76/2", "name": "盧廉若公園"},
+                {"id": "M84/1", "name": "高士德/培正"},
+                {"id": "M91", "name": "高士德/亞利鴉架街"},
+                {"id": "M19", "name": "白朗古將軍馬路"},
+                {"id": "M10", "name": "台山街市"},
+                {"id": "M278", "name": "巴波沙/李寶椿街"},
+                {"id": "M18/10", "name": "牧場街總站(D 車道)"},
+                {"id": "M67", "name": "青茂口岸"},
+                {"id": "M23", "name": "青茂/白朗古"}
+            ]}
+        },
+        "10": {
+            num: "10",
+            "to_A": { label: "往 媽閣", stops: [
+                {"id": "M1/2", "name": "關間總站(F 車道)"},
+                {"id": "M281", "name": "祐漢第一街"},
+                {"id": "M29", "name": "慕拉士馬路"},
+                {"id": "M36", "name": "慕拉士巷"},
+                {"id": "M48", "name": "慕拉士/飛通大廈"},
+                {"id": "M52", "name": "漁翁街/勞工事務局"},
+                {"id": "M239/2", "name": "外港碼頭(B 車道)"},
+                {"id": "M254", "name": "友誼馬路/行車天橋"},
+                {"id": "M241", "name": "金蓮花廣場"},
+                {"id": "M71", "name": "廈門街/澳門理工大學"},
+                {"id": "M155", "name": "東方拱門"},
+                {"id": "M157", "name": "治安警察局"},
+                {"id": "M173", "name": "約翰四世大馬路"},
+                {"id": "M171/1", "name": "中區/殷皇子馬路"},
+                {"id": "M142", "name": "新馬路/金碧坊"},
+                {"id": "M136/1", "name": "粵通碼頭"},
+                {"id": "M139/2", "name": "司打口"},
+                {"id": "M184", "name": "河邊新街/街市"},
+                {"id": "M188", "name": "河邊新街/下環"},
+                {"id": "M203/1", "name": "媽閣廟站"},
+                {"id": "M3/4", "name": "媽閣交通樞紐"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {"id": "M3/4", "name": "媽閣交通樞紐"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M183/2", "name": "河邊新街/凱泉灣"},
+                {"id": "M140/2", "name": "河邊新街/李道巷"},
+                {"id": "M137/1", "name": "內港客運碼頭"},
+                {"id": "M135/2", "name": "新馬路/大豐"},
+                {"id": "M170/2", "name": "殷皇子馬路"},
+                {"id": "M69/1", "name": "葡京酒店"},
+                {"id": "M160/1", "name": "十月一號前地"},
+                {"id": "M158/1", "name": "北京街/假日酒店"},
+                {"id": "M161", "name": "高美士/利澳"},
+                {"id": "M70", "name": "澳門理工大學"},
+                {"id": "M118", "name": "高美士/馬六甲街停車場"},
+                {"id": "M53", "name": "水塘北角/勞工事務局"},
+                {"id": "M49", "name": "望信樓/慕拉士政府綜合服務中心-1"},
+                {"id": "M35/2", "name": "慕拉士馬路/望善樓"},
+                {"id": "M28/1", "name": "黑沙環馬路"},
+                {"id": "M278", "name": "巴波沙/李寶椿街"},
+                {"id": "M1/2", "name": "關間總站(F 車道)"}
+            ]}
+        },
+        "10B": {
+            num: "10B",
+            isLoop: true,
+            "to_A": { label: "馬場大馬路 ↺ 殷皇子馬路 (循環線)", stops: [
+                {"id": "M283", "name": "馬場大馬路"},
+                {"id": "M220", "name": "祐漢街市"},
+                {"id": "M224", "name": "永康街/麗華"},
+                {"id": "M215", "name": "福泰工業大廈"},
+                {"id": "M219", "name": "勞動節大馬路"},
+                {"id": "M51", "name": "東北大馬路/廣華"},
+                {"id": "M233", "name": "東北大馬路/東華"},
+                {"id": "M48", "name": "慕拉士/飛通大廈"},
+                {"id": "M52", "name": "漁翁街/勞工事務局"},
+                {"id": "M239/2", "name": "外港碼頭(B 車道)"},
+                {"id": "M254", "name": "友誼馬路/行車天橋"},
+                {"id": "M241", "name": "金蓮花廣場"},
+                {"id": "M71", "name": "廈門街/澳門理工大學"},
+                {"id": "M155", "name": "東方拱門"},
+                {"id": "M157", "name": "治安警察局"},
+                {"id": "M162", "name": "中華廣場"},
+                {"id": "M170/2", "name": "殷皇子馬路"},
+                {"id": "M69/1", "name": "葡京酒店"},
+                {"id": "M160/1", "name": "十月一號前地"},
+                {"id": "M158/1", "name": "北京街/假日酒店"},
+                {"id": "M161", "name": "高美士/利澳"},
+                {"id": "M70", "name": "澳門理工大學"},
+                {"id": "M118", "name": "高美士/馬六甲街停車場"},
+                {"id": "M62/1", "name": "回力"},
+                {"id": "M53", "name": "水塘北角/勞工事務局"},
+                {"id": "M55", "name": "東北大馬路/南澳"},
+                {"id": "M206", "name": "黑沙環新街/建華"},
+                {"id": "M246", "name": "永華街"},
+                {"id": "M283", "name": "馬場大馬路"}
+            ]}
+        },
+        "11": {
+            num: "11",
+            isLoop: true,
+            "to_A": { label: "媽閣 ↺ 氹仔官也街 (循環線)", stops: [
+                {"id": "M3/3", "name": "媽閣交通樞紐"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M186/2", "name": "河邊新街/貨倉巷"},
+                {"id": "M140/2", "name": "河邊新街/李道巷"},
+                {"id": "M137/2", "name": "內港客運碼頭"},
+                {"id": "M143", "name": "新馬路/爐石塘"},
+                {"id": "M170/1", "name": "殷皇子馬路"},
+                {"id": "M172/12", "name": "亞馬喇前地(E 車道)"},
+                {"id": "T330/4", "name": "蘇利安圖形地"},
+                {"id": "T335", "name": "海洋廣場"},
+                {"id": "T338", "name": "海洋花園衛生中心"},
+                {"id": "T326/5", "name": "柯維納馬路(A 車道)"},
+                {"id": "T332/1", "name": "南新花園"},
+                {"id": "T331", "name": "美景花園"},
+                {"id": "T351", "name": "布拉干薩街"},
+                {"id": "T353", "name": "廣東大馬路/濠尚"},
+                {"id": "T413", "name": "氹仔中央公園/哥英布拉街"},
+                {"id": "T310/1", "name": "泉裕豪庭"},
+                {"id": "T318", "name": "泉悦花園"},
+                {"id": "T319", "name": "嘉模泳池"},
+                {"id": "T320", "name": "氹仔官也街"},
+                {"id": "T321/2", "name": "氹仔中葡小學"},
+                {"id": "T323", "name": "黑橋/地堡街"},
+                {"id": "T324/2", "name": "澳門運動場"},
+                {"id": "T325/1", "name": "華寶花園"},
+                {"id": "T339/1", "name": "花城公園"},
+                {"id": "T408/9", "name": "湖畔大廈(E 車道)"},
+                {"id": "T341", "name": "聖公會中學"},
+                {"id": "T303", "name": "澳門旅遊大學"},
+                {"id": "T305", "name": "城市大學"},
+                {"id": "T307", "name": "宋玉生博士圓形地"},
+                {"id": "T300", "name": "史伯泰/盧廉若"},
+                {"id": "T330/1", "name": "蘇利安圓形地"},
+                {"id": "M172/2", "name": "亞馬蘭前地(A 車道)"},
+                {"id": "M171/2", "name": "中區/殷皇子馬路"},
+                {"id": "M142", "name": "新馬路/金碧坊"},
+                {"id": "M136/2", "name": "粵通碼頭"},
+                {"id": "M139/2", "name": "司打口"},
+                {"id": "M184", "name": "河邊新街/街市"},
+                {"id": "M188", "name": "河邊新街/下環"},
+                {"id": "M203/1", "name": "媽閣廟站"},
+                {"id": "M3/3", "name": "媽閣交通樞紐"}
+            ]}
+        },
+        "12": {
+            num: "12",
+            isLoop: true,
+            "to_A": { label: "永寧廣場 ↺ 外港碼頭 (循環線)", stops: [
+                { "id": "M214", "name": "永寧廣場總站" },
+                { "id": "M220", "name": "祐漢街市" },
+                { "id": "M224", "name": "永康街/麗華" },
+                { "id": "M33", "name": "俾利喇/望德樓" },
+                { "id": "M38", "name": "望賢樓" },
+                { "id": "M104", "name": "觀音堂" },
+                { "id": "M46/1", "name": "鮑思高球場" },
+                { "id": "M61/1", "name": "二龍喉公園" },
+                { "id": "M73/1", "name": "得勝花園" },
+                { "id": "M270/2", "name": "塔石體育館" },
+                { "id": "M153", "name": "水坑尾/公共行政大樓" },
+                { "id": "M168", "name": "八角亭" },
+                { "id": "M69/1", "name": "葡京酒店" },
+                { "id": "M159", "name": "總統酒店" },
+                { "id": "M262", "name": "城市日大馬路/波爾園街" },
+                { "id": "M259", "name": "孫逸仙大馬路/金沙" },
+                { "id": "M255", "name": "馬六甲街" },
+                { "id": "M239/4", "name": "外港碼頭(A 車道）" },
+                { "id": "M265", "name": "漁人碼頭會展中心" },
+                { "id": "M264", "name": "勵庭海景酒店" },
+                { "id": "M266", "name": "澳門科學館" },
+                { "id": "M257", "name": "新口岸/文化中心" },
+                { "id": "M251", "name": "捐血中心" },
+                { "id": "M263", "name": "仙德麗街" },
+                { "id": "M261", "name": "約翰四世大馬路/馬統領街" },
+                { "id": "M144/2", "name": "水坑尾/天神巷" },
+                { "id": "M76/1", "name": "盧廉若公園" },
+                { "id": "M84/2", "name": "高士德/培正" },
+                { "id": "M92", "name": "俾利喇/高士德" },
+                { "id": "M39", "name": "澳廣視" },
+                { "id": "M28/1", "name": "黑沙環馬路" },
+                { "id": "M227", "name": "長壽大馬路/勝意樓" },
+                { "id": "M244", "name": "中心街" },
+                { "id": "M214/2", "name": "永寧廣場總站" }
+            ]}
+        },
+        "15": {
+            num: "15",
+            isLoop: true,
+            "to_A": { label: "海洋花園 ↺ 九澳村 (循環線)", stops: [
+                {"id": "T336/2", "name": "海洋花園瞭望台"},
+                {"id": "T335", "name": "海洋廣場"},
+                {"id": "T338", "name": "海洋花園衛生中心"},
+                {"id": "T326/3", "name": "柯維納馬路(A 車道)"},
+                {"id": "T332/2", "name": "南新花園"},
+                {"id": "T325/2", "name": "華寶花園"},
+                {"id": "T339/2", "name": "花城公園"},
+                {"id": "T313", "name": "氹仔茵景園"},
+                {"id": "T315", "name": "氹仔CEM貨倉"},
+                {"id": "T375", "name": "連貫公路/新濠天地"},
+                {"id": "T380", "name": "連貫公路/倫敦人"},
+                {"id": "T379", "name": "連貫公路/巴黎人花園"},
+                {"id": "T359", "name": "蓮花圓形地"},
+                {"id": "T355/1", "name": "蓮花路停車場"},
+                {"id": "C688/1", "name": "和諧廣場/業興大廈"},
+                {"id": "C691", "name": "樂居大馬路/居雅大廈"},
+                {"id": "C652", "name": "安順大廈"},
+                {"id": "C655", "name": "石排灣郊野公園"},
+                {"id": "C657", "name": "路環警察訓練營-1"},
+                {"id": "C660", "name": "路環居民大會堂"},
+                {"id": "C662", "name": "少年感化院-1"},
+                {"id": "C664", "name": "竹灣泳池-1"},
+                {"id": "C666", "name": "竹灣馬路-1"},
+                {"id": "C677", "name": "竹灣燒烤公園-1"},
+                {"id": "C673", "name": "九澳聖若瑟學校"},
+                {"id": "C672", "name": "九澳村"},
+                {"id": "C670", "name": "鷺環海天酒店-2"},
+                {"id": "C679", "name": "黑沙水庫2"},
+                {"id": "C694", "name": "黑沙村-2"},
+                {"id": "C669/2", "name": "黑沙海灘"},
+                {"id": "C687", "name": "海蘭花園/黑沙"},
+                {"id": "C675", "name": "竹灣豪園-2"},
+                {"id": "C668", "name": "竹灣海灘-2"},
+                {"id": "C678", "name": "竹灣燒烤公園-2"},
+                {"id": "C665", "name": "竹灣馬路-2"},
+                {"id": "C663", "name": "竹灣泳池-2"},
+                {"id": "C661", "name": "少年感化院-2"},
+                {"id": "C659", "name": "路環市區/打纜街"},
+                {"id": "C656", "name": "路環警察訓練營-2"},
+                {"id": "C654/2", "name": "聯生圓形地總站"},
+                {"id": "C653", "name": "金峰南岸/金譽峰"},
+                {"id": "C692", "name": "樂居大馬路/樂群樓"},
+                {"id": "C689/1", "name": "和諧廣場/樂群樓"},
+                {"id": "T360", "name": "連貫公路/新濠影匯"},
+                {"id": "T376/1", "name": "連貫公路/巴黎人"},
+                {"id": "T363/1", "name": "連貫公路/威尼斯人"},
+                {"id": "T306", "name": "氹仔嘉樂庇馬路"},
+                {"id": "T314/2", "name": "信虹花園"},
+                {"id": "T318", "name": "泉悦花園"},
+                {"id": "T319", "name": "嘉模泳池"},
+                {"id": "T320", "name": "氹仔官也街"},
+                {"id": "T321/2", "name": "氹仔中葡小學"},
+                {"id": "T323", "name": "黑橋/地堡街"},
+                {"id": "T324/2", "name": "澳門運動場"},
+                {"id": "T327", "name": "賽馬會"},
+                {"id": "T326/1", "name": "柯維納馬路(B 車道)"},
+                {"id": "T337", "name": "氹仔海濱花園"},
+                {"id": "T336/2", "name": "海洋花園瞭望台"}
+            ]}
+        },
+        "15S": {
+            num: "15S",
+            "to_A": { label: "往 海洋花園", stops: [
+                {"id": "C672", "name": "九澳村"},
+                {"id": "C689/1", "name": "和諧廣場/樂群樓"},
+                {"id": "T423", "name": "蓮花海濱大馬路/百老匯"},
+                {"id": "T421", "name": "皇庭海景酒店"},
+                {"id": "T369", "name": "基馬拉斯/氹仔中央公園"},
+                {"id": "T308/3", "name": "氹仔電訊"},
+                {"id": "T336/2", "name": "海洋花園瞭望台"}
+            ]},
+        },
+        "15SI": {
+            num: "15SI",
+            "to_A": { label: "往 九澳七苦聖母小堂", stops: [
+                { "id": "C690/1", "name": "蝴蝶谷大馬路總站(A車道)" },
+                { "id": "C698", "name": "九澳高頂馬路" },
+                { "id": "C695", "name": "九澳水庫郊野公園/懲教管理局-1" },
+                { "id": "C673", "name": "九澳聖若瑟學校" },
+                { "id": "C658", "name": "九澳七苦聖母小堂" }
+                            ]},
+            "to_B": { label: "往 蝴蝶谷大馬路", stops: [
+                { "id": "C658", "name": "九澳七苦聖母小堂" },
+                { "id": "C685", "name": "聖路濟亞中心" },
+                { "id": "C673", "name": "九澳聖若瑟學校" },
+                { "id": "C696", "name": "九澳水庫郊野公園/懲教管理局-2" },
+                { "id": "C697", "name": "九澳高頂燒烤公園" },
+                { "id": "C690/1", "name": "蝴蝶谷大馬路總站(A車道)" }
+            ]}
+        },
+        "16": {
+            num: "16",
+            isLoop: true,
+            "to_A": { label: "牧場街 ↺ 下環街市 (循環線)", stops: [
+                { "id": "M18/3", "name": "牧場街總站(A 車道)" },
+                { "id": "M4/2", "name": "鄭觀應公立學校" },
+                { "id": "M7/2", "name": "關閘馬路" },
+                { "id": "M16/1", "name": "提督馬路/雅廉訪" },
+                { "id": "M111", "name": "昌明花園" },
+                { "id": "M112", "name": "沙梨頭/華寶工業大廈" },
+                { "id": "M127", "name": "海邊新街" },
+                { "id": "M125", "name": "栢港停車場" },
+                { "id": "M136/1", "name": "粵通碼頭" },
+                { "id": "M139/2", "name": "司打口" },
+                { "id": "M189", "name": "下環街市" },
+                { "id": "M180", "name": "風順堂街" },
+                { "id": "M166", "name": "西坑街" },
+                { "id": "M175", "name": "濠璟酒店" },
+                { "id": "M192", "name": "民國馬路" },
+                { "id": "M181", "name": "燒灰爐" },
+                { "id": "M179", "name": "巴掌圍" },
+                { "id": "M167", "name": "南灣大馬路/時代" },
+                { "id": "M144/3", "name": "水坑尾/天神巷" },
+                { "id": "M76/2", "name": "盧廉若公園" },
+                { "id": "M59", "name": "荷蘭花園" },
+                { "id": "M97", "name": "雅廉訪/俾利喇" },
+                { "id": "M106", "name": "雅廉訪/聖心" },
+                { "id": "M274", "name": "筷子基衛生中心" },
+                { "id": "M20/3", "name": "青洲坊總站(B 車道)" },
+                { "id": "M285", "name": "台山平民大廈" },
+                { "id": "M18/3", "name": "牧場街總站(A 車道)" }
+            ]}
+        },
+        "16S": {
+            num: "16S",
+            isLoop: true,
+            "to_A": { label: "牧場街 ↺ 媽閣 (循環線)", stops: [
+                {id: "M18/1", name: "牧場街總站(A 車道)"}, 
+                {id: "M4/2", name: "鄭觀應公立學校"}, 
+                {id: "M7/2", name: "關閘馬路"}, 
+                {id: "M16/1", name: "提督馬路/雅廉訪"}, 
+                {id: "M111", name: "昌明花園"}, 
+                {id: "M112", name: "沙梨頭/華寶工業大廈"}, 
+                {id: "M127", name: "海邊新街"}, 
+                {id: "M125", name: "栢港停車場"}, 
+                {id: "M136/1", name: "粵通碼頭"}, 
+                {id: "M139/1", name: "司打口"}, 
+                {id: "M184", name: "河邊新街/街市"}, 
+                {id: "M188", name: "河邊新街/下環"}, 
+                {id: "M203/2", name: "媽閣廟站"}, 
+                {id: "M277", name: "西灣湖景大馬路/媽閣交通樞紐"}, 
+                {id: "M197", name: "半邊橙/迅發花園"}, 
+                {id: "M195", name: "西灣/大興大廈"}, 
+                {id: "M192", name: "民國馬路"}, 
+                {id: "M181", name: "燒灰爐"}, 
+                {id: "M179", name: "巴掌圍"}, 
+                {id: "M167", name: "南灣大馬路/時代"}, 
+                {id: "M144/3", name: "水坑尾/天神巷"}, 
+                {id: "M76/2", name: "盧廉若公園"}, 
+                {id: "M59", name: "荷蘭花園"}, 
+                {id: "M97", name: "雅廉訪/俾利喇"}, 
+                {id: "M106", name: "雅廉訪/聖心"}, 
+                {id: "M274", name: "筷子基衛生中心"}, 
+                {id: "M20/3", name: "青洲坊總站(B 車道)"}, 
+                {id: "M285", name: "台山平民大廈"},
+                {id: "M18/1", name: "牧場街總站(A 車道)"}
+            ]}
+        },
+        "17": {
+            num: "17",
+            isLoop: true,
+            "to_A": { label: "白鴿巢 ↺ 宋玉生廣場 (循環線)", stops: [
+                {"id": "M124", "name": "白鴿巢總站"},
+                {"id": "M121", "name": "連勝/鏡湖醫院"},
+                {"id": "M87", "name": "連勝馬路"},
+                {"id": "M96", "name": "連勝馬路/高士德"},
+                {"id": "M107", "name": "聖心學校"},
+                {"id": "M105", "name": "望廈炮台"},
+                {"id": "M104", "name": "觀音堂"},
+                {"id": "M46/1", "name": "鮑思高球場"},
+                {"id": "M61/1", "name": "二龍喉公園"},
+                {"id": "M72", "name": "陳瑞棋中學"},
+                {"id": "M149", "name": "粵華中學"},
+                {"id": "M145/1", "name": "愕斜巷/山頂醫院"},
+                {"id": "M165", "name": "加思欄/公共衛生專科大樓"},
+                {"id": "M202", "name": "南光大廈"},
+                {"id": "M258", "name": "宋玉生廣場/東南亞"},
+                {"id": "M259", "name": "孫逸仙大馬路/金沙"},
+                {"id": "M242", "name": "友誼馬路/海港街"},
+                {"id": "M53", "name": "水塘北角/勞工事務局"},
+                {"id": "M55", "name": "東北大馬路/南澳"},
+                {"id": "M206", "name": "黑沙環新街/建華"},
+                {"id": "M216", "name": "馬場東大馬路"},
+                {"id": "M1/6", "name": "關閘總站(D 車道)"},
+                {"id": "M7/3", "name": "關閘馬路"},
+                {"id": "M16/2", "name": "提督馬路/雅廉訪"},
+                {"id": "M101", "name": "幸運閣"},
+                {"id": "M83", "name": "賈伯樂/培正"},
+                {"id": "M82", "name": "賈伯樂/沙嘉都喇"},
+                {"id": "M123", "name": "東南小學"},
+                {"id": "M122", "name": "新勝街"},
+                {"id": "M124", "name": "白鴿巢總站"}
+            ]}
+        },
+        "17S": {
+            num: "17S",
+            "to_A": { label: "往 關閘", stops: [
+                {"id": "M252", "name": "新口岸/科英布拉街"},
+                {"id": "M258", "name": "宋玉生廣場/東南亞"},
+                {"id": "M259", "name": "孫逸仙大馬路/金沙"},
+                {"id": "M242", "name": "友誼馬路/海港街"},
+                {"id": "M53", "name": "水塘北角/勞工事務局"},
+                {"id": "M55", "name": "東北大馬路/南澳"},
+                {"id": "M206", "name": "黑沙環新街/建華"},
+                {"id": "M236", "name": "黑沙環中街/黑沙環衛生中心"},
+                {"id": "M248", "name": "關閘東側上落客區"}
+            ]},
+            "to_B": { label: "往 新口岸/科英布拉街", stops: [
+                {"id": "M248", "name": "關閘東側上落客區"},
+                {"id": "M222/1", "name": "看台街"},
+                {"id": "M244", "name": "中心街"},
+                {"id": "M219", "name": "勞動節大馬路"},
+                {"id": "M50", "name": "勞動節大馬路/廣華"},
+                {"id": "M239/1", "name": "外港碼頭(B 車道)"},
+                {"id": "M265", "name": "漁人碼頭會展中心"},
+                {"id": "M264", "name": "勵庭海景酒店"},
+                {"id": "M266", "name": "澳門科學館"},
+                {"id": "M257", "name": "新口岸/文化中心"},
+                {"id": "M250", "name": "新口岸/柏嘉街"},
+                {"id": "M252", "name": "新口岸/科英布拉街"}
+            ]}
+        },
+        "18": {
+            num: "18",
+            "to_A": { label: "往 媽閣", stops: [
+                { "id": "M18/7", "name": "牧場街總站(C 車道)" },
+                { "id": "M4/2", "name": "鄭觀應公立學校" },
+                { "id": "M282", "name": "永定街" },
+                { "id": "M220", "name": "祐漢街市" },
+                { "id": "M219", "name": "勞動節大馬路" },
+                { "id": "M51", "name": "東北大馬路/廣華" },
+                { "id": "M233", "name": "東北大馬路/東華" },
+                { "id": "M47", "name": "新雅馬路/母親會" },
+                { "id": "M61/2", "name": "二龍喉公園" },
+                { "id": "M73/2", "name": "得勝花園" },
+                { "id": "M270/2", "name": "塔石體育館" },
+                { "id": "M153", "name": "水坑尾/公共行政大樓" },
+                { "id": "M173", "name": "約翰四世大馬路" },
+                { "id": "M187", "name": "區華利前地" },
+                { "id": "M199", "name": "南灣湖景大馬路" },
+                { "id": "M177", "name": "澳門旅遊塔" },
+                { "id": "M176", "name": "初級法院刑事大樓" },
+                { "id": "M181", "name": "燒灰爐" },
+                { "id": "M180", "name": "風順堂街" },
+                { "id": "M191", "name": "亞婆井前地" },
+                { "id": "M174", "name": "海事及水務局" },
+                { "id": "M203/1", "name": "媽閣廟站" },
+                { "id": "M3/2", "name": "媽閣交通樞紐" }
+            ]},
+            "to_B": { label: "往 牧場街", stops: [
+                {"id": "M3/2", "name": "媽閣交通樞紐"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M183/2", "name": "河邊新街/凱泉灣"},
+                {"id": "M140/2", "name": "河邊新街/李道巷"},
+                {"id": "M137/1", "name": "內港客運碼頭"},
+                {"id": "M135/2", "name": "新馬路/大豐"},
+                {"id": "M141", "name": "營地大街"},
+                {"id": "M133", "name": "草堆街"},
+                {"id": "M131", "name": "十月初五街"},
+                {"id": "M201", "name": "白鴿巢前地"},
+                {"id": "M121", "name": "連勝/鏡湖醫院"},
+                {"id": "M87", "name": "連勝馬路"},
+                {"id": "M86", "name": "渡船街/俾利喇街"},
+                {"id": "M92", "name": "俾利喇/高士德"},
+                {"id": "M104", "name": "觀音堂"},
+                {"id": "M46/2", "name": "鮑思高球場"},
+                {"id": "M54", "name": "電力公司"},
+                {"id": "M55", "name": "東北大馬路/南澳"},
+                {"id": "M206", "name": "黑沙環新街/建華"},
+                {"id": "M246", "name": "永華街"},
+                {"id": "M276", "name": "馬場海邊馬路"},
+                {"id": "M18/7", "name": "牧場街總站(C 車道)"}
+            ]}
+        },
+        "18A": {
+            num: "18A",
+            isLoop: true,
+            "to_A": { label: "東方明珠 ↺ 新馬路 (循環線)", stops: [
+                {"id": "M2", "name": "東方明珠總站"},
+                {"id": "M219", "name": "勞動節大馬路"},
+                {"id": "M51", "name": "東北大馬路/廣華"},
+                {"id": "M233", "name": "東北大馬路/東華"},
+                {"id": "M47", "name": "新雅馬路/母親會"},
+                {"id": "M61/1", "name": "二龍喉公園"},
+                {"id": "M73/2", "name": "得勝花園"},
+                {"id": "M152", "name": "塔石廣場"},
+                {"id": "M146", "name": "水坑尾/方圓廣場"},
+                {"id": "M173", "name": "約翰四世大馬路"},
+                {"id": "M134", "name": "新馬路/華僑"},
+                {"id": "M132/2", "name": "十六浦"},
+                {"id": "M200", "name": "沙欄仔"},
+                {"id": "M201", "name": "白鴿巢前地"},
+                {"id": "M121", "name": "連勝/鏡湖醫院"},
+                {"id": "M119", "name": "永樂戲院"},
+                {"id": "M110", "name": "渡船街/婦聯"},
+                {"id": "M86", "name": "渡船街/俾利喇街"},
+                {"id": "M92", "name": "俾利劇/高士德"},
+                {"id": "M39", "name": "澳廣視"},
+                {"id": "M36", "name": "慕拉土巷"},
+                {"id": "M234", "name": "東北大馬路/海濱"},
+                {"id": "M226", "name": "勞動節街/中葡職業技術學校"},
+                {"id": "M236", "name": "黑沙環中街/黑沙環衛生中心"},
+                {"id": "M2", "name": "東方明珠總站"}
+            ]}
+        },
+        "18B": {
+            num: "18B",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M282", name: "永定街"}, 
+                {id: "M220", name: "祐漢街市"}, 
+                {id: "M219", name: "勞動節大馬路"}, 
+                {id: "M51", name: "東北大馬路/廣華"}, 
+                {id: "M233", name: "東北大馬路/東華"}, 
+                {id: "M47", name: "新雅馬路/母親會"}, 
+                {id: "M61/2", name: "二龍喉公園"}, 
+                {id: "M73/2", name: "得勝花園"}, 
+                {id: "M270/2", name: "塔石體育館"}, 
+                {id: "M153", name: "水坑尾/公共行政大樓"}, 
+                {id: "M173", name: "約翰四世大馬路"}, 
+                {id: "M187", name: "區華利前地"}, 
+                {id: "M199", name: "南灣湖景大馬路"}, 
+                {id: "M177", name: "澳門旅遊塔"}, 
+                {id: "M3/2", name: "媽閣交通樞紐"}
+            ]},
+            "to_B": { label: "往 永定街", stops: [
+                {"id": "M3/2", "name": "媽閣交通樞紐"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M204", "name": "河邊新街/豐順新邨"},
+                {"id": "M183/2", "name": "河邊新街/凱泉灣"},
+                {"id": "M140/1", "name": "河邊新街/李道巷"},
+                {"id": "M137/1", "name": "內港客運碼頭"},
+                {"id": "M132/1", "name": "十六浦"},
+                {"id": "M200", "name": "沙欄仔"},
+                {"id": "M201", "name": "白鴿巢前地"},
+                {"id": "M121", "name": "連勝/鏡湖醫院"},
+                {"id": "M87", "name": "連勝馬路"},
+                {"id": "M96", "name": "連勝馬路/高士德"},
+                {"id": "M107", "name": "聖心學校"},
+                {"id": "M104", "name": "觀音堂"},
+                {"id": "M46/2", "name": "鮑思高球場"},
+                {"id": "M54", "name": "電力公司"},
+                {"id": "M55", "name": "東北大馬路/南澳"},
+                {"id": "M206", "name": "黑沙環新街/建華"},
+                {"id": "M246", "name": "永華街"},
+                {"id": "M282", "name": "永定街"}
+            ]}
+        },
+        "19": {
+            num: "19",
+            isLoop: true,
+            "to_A": { label: "永寧廣場 ↺ 新馬路 (循環線)", stops: [
+                { "id": "M214", "name": "永寧廣場總站" },
+                { "id": "M220", "name": "祐漢街市" },
+                { "id": "M224", "name": "永康街/麗華" },
+                { "id": "M33", "name": "俾利喇/望德樓" },
+                { "id": "M38", "name": "望賢樓" },
+                { "id": "M103", "name": "聖方濟各老人院" },
+                { "id": "M90", "name": "雅廉花園" },
+                { "id": "M61/2", "name": "二龍喉公園" },
+                { "id": "M73/2", "name": "得勝花園" },
+                { "id": "M152", "name": "塔石廣場" },
+                { "id": "M146", "name": "水坑尾/方圓廣場" },
+                { "id": "M173", "name": "約翰四世大馬路" },
+                { "id": "M134", "name": "新馬路/華僑" },
+                { "id": "M132/2", "name": "十六浦" },
+                { "id": "M200", "name": "沙欄仔" },
+                { "id": "M201", "name": "白鴿巢前地" },
+                { "id": "M121", "name": "連勝/鏡湖醫院" },
+                { "id": "M87", "name": "連勝馬路" },
+                { "id": "M96", "name": "連勝馬路/高士德" },
+                { "id": "M107", "name": "聖心學校" },
+                { "id": "M39", "name": "澳廣視" },
+                { "id": "M28/1", "name": "黑沙環馬路" },
+                { "id": "M227", "name": "長壽大馬路/勝意樓" },
+                { "id": "M244", "name": "中心街" },
+                { "id": "M214/1", "name": "永寧廣場總站" }
+            ]}
+        },
+        "21A": {
+            num: "21A",
+            "to_A": { label: "往 九澳油庫", stops: [
+                {"id": "M3/4", "name": "媽閣交通樞紐"},
+                {"id": "M198", "name": "西灣湖景大馬路/媽閣碼頭"},
+                {"id": "M186/2", "name": "河邊新街/貨倉巷"},
+                {"id": "M140/2", "name": "河邊新街/李道巷"},
+                {"id": "M137/2", "name": "內港客運碼頭"},
+                {"id": "M143", "name": "新馬路/爐石塘"},
+                {"id": "M170/1", "name": "殷皇子馬路"},
+                {"id": "M172/15", "name": "亞馬喇前地(F 車道)"},
+                {"id": "T403", "name": "史伯泰/麗景灣"},
+                {"id": "T402", "name": "泉灣花園"},
+                {"id": "T309", "name": "泉亮花園"},
+                {"id": "T313", "name": "氹仔茵景園"},
+                {"id": "T315", "name": "氹仔CEM貨倉"},
+                {"id": "T375", "name": "連貫公路/新濠天地"},
+                {"id": "T380", "name": "連貫公路/倫敦人"},
+                {"id": "T379", "name": "連貫公路/巴黎人花園"},
+                {"id": "T359", "name": "蓮花圓形地"},
+                {"id": "T355/1", "name": "蓮花路停車場"},
+                {"id": "C688/1", "name": "和諧廣場/業興大廈"},
+                {"id": "C691", "name": "樂居大馬路/居雅大廈"},
+                {"id": "C652", "name": "安順大廈"},
+                {"id": "C655", "name": "石排灣郊野公園"},
+                {"id": "C657", "name": "路環警察訓練營-1"},
+                {"id": "C660", "name": "路環居民大會堂"},
+                {"id": "C662", "name": "少年感化院-1"},
+                {"id": "C664", "name": "竹灣泳池-1"},
+                {"id": "C666", "name": "竹灣馬路-1"},
+                {"id": "C677", "name": "竹灣燒烤公園-1"},
+                {"id": "C667", "name": "竹灣海灘-1"},
+                {"id": "C676", "name": "竹灣豪園-1"},
+                {"id": "C680", "name": "海蘭花園/蘭苑"},
+                {"id": "C669/1", "name": "黑沙海灘"},
+                {"id": "C693", "name": "黑沙村-1"},
+                {"id": "C681", "name": "黑沙水庫1"},
+                {"id": "C671", "name": "鷺環海天酒店-1"},
+                {"id": "C695", "name": "九澳水庫郊野公園/戀教管理局-1"},
+                {"id": "C673", "name": "九澳聖若瑟學校"},
+                {"id": "C674", "name": "九澳油庫"}
+            ]},
+            "to_B": { label: "往 媽閣", stops: [
+                {"id": "C674", "name": "九澳油庫"},
+                {"id": "C658", "name": "九澳七苦聖母小堂"},
+                {"id": "C685", "name": "聖路濟亞中心"},
+                {"id": "C673", "name": "九澳聖若瑟學校"},
+                {"id": "C696", "name": "九澳水庫郊野公園/戀教管理局-2"},
+                {"id": "C670", "name": "鷺環海天酒店-2"},
+                {"id": "C679", "name": "黑沙水庫2"},
+                {"id": "C694", "name": "黑沙村-2"},
+                {"id": "C669/2", "name": "黑沙海灘"},
+                {"id": "C687", "name": "海蘭花園/黑沙"},
+                {"id": "C675", "name": "竹灣豪園-2"},
+                {"id": "C668", "name": "竹灣海灘-2"},
+                {"id": "C678", "name": "竹灣燒烤公園-2"},
+                {"id": "C665", "name": "竹灣馬路-2"},
+                {"id": "C663", "name": "竹灣泳池-2"},
+                {"id": "C661", "name": "少年感化院-2"},
+                {"id": "C659", "name": "路環市區/打纜街"},
+                {"id": "C656", "name": "路環警察訓練營-2"},
+                {"id": "C654/2", "name": "聯生圓形地總站"},
+                {"id": "C653", "name": "金峰南岸/金磐峰"},
+                {"id": "C692", "name": "樂居大馬路/樂群樓"},
+                {"id": "C689/1", "name": "和諧廣場/樂群樓"},
+                {"id": "T360", "name": "連貫公路/新濠影匯"},
+                {"id": "T376/1", "name": "連貫公路/巴黎人"},
+                {"id": "T363/1", "name": "連貫公路/威尼斯人"},
+                {"id": "T306", "name": "氹仔嘉樂庇馬路"},
+                {"id": "T314/2", "name": "信虹花園"},
+                {"id": "T311/2", "name": "百利寶花園"},
+                {"id": "T308/3", "name": "氹仔電訊"},
+                {"id": "T300", "name": "史伯泰/盧廉若"},
+                {"id": "T330/1", "name": "蘇利安圓形地"},
+                {"id": "M172/2", "name": "亞馬喇前地(A 車道)"},
+                {"id": "M171/2", "name": "中區/殷皇子馬路"},
+                {"id": "M142", "name": "新馬路/金碧坊"},
+                {"id": "M136/2", "name": "粵通碼頭"},
+                {"id": "M139/2", "name": "司打口"},
+                {"id": "M184", "name": "河邊新街/街市"},
+                {"id": "M188", "name": "河邊新街/下環"},
+                {"id": "M203/2", "name": "媽閣廟站"},
+                {"id": "M3/4", "name": "媽閣交通樞紐"}
+            ]}
+        },
+        "22": {
+            num: "22",
+            isLoop: true,
+            "to_A": { label: "祐漢 ↺ 柯維納馬路 (循環線)", stops: [
+                { "id": "M228", "name": "祐漢第二街" },
+                { "id": "M220", "name": "祐漢街市" },
+                { "id": "M224", "name": "永康街/麗華" },
+                { "id": "M33", "name": "俾利喇/望德樓" },
+                { "id": "M38", "name": "望賢樓" },
+                { "id": "M272", "name": "愉景花園" },
+                { "id": "M46/1", "name": "鮑思高球場" },
+                { "id": "M61/2", "name": "二龍喉公園" },
+                { "id": "M73/1", "name": "得勝花園" },
+                { "id": "M270/1", "name": "塔石體育館" },
+                { "id": "M153", "name": "水坑尾/公共行政大樓" },
+                { "id": "M173", "name": "約翰四世大馬路" },
+                { "id": "M172/11", "name": "亞馬喇前地(D車道)" },
+                { "id": "T403", "name": "史伯泰/麗景灣" },
+                { "id": "T304", "name": "氹仔大中華廣場" },
+                { "id": "T310/1", "name": "泉裕豪庭" },
+                { "id": "T318", "name": "泉悅花園" },
+                { "id": "T319", "name": "嘉模泳池" },
+                { "id": "T320", "name": "氹仔官也街" },
+                { "id": "T321/2", "name": "氹仔中葡小學" },
+                { "id": "T323", "name": "黑橋/地堡街" },
+                { "id": "T324/2", "name": "澳門運動場" },
+                { "id": "T326/5", "name": "柯維納馬路(A車道)" },
+                { "id": "T332/1", "name": "南新花園" },
+                { "id": "T325/1", "name": "華寶花園" },
+                { "id": "T339/1", "name": "花城公園" },
+                { "id": "T311/1", "name": "百利寶花園" },
+                { "id": "T308/1", "name": "氹仔電訊" },
+                { "id": "T300", "name": "史伯泰/盧廉若" },
+                { "id": "T330/1", "name": "蘇利安圓形地" },
+                { "id": "M172/16", "name": "亞馬喇前地(G車道)" },
+                { "id": "M160/1", "name": "十月一號前地" },
+                { "id": "M144/2", "name": "水坑尾/天神巷" },
+                { "id": "M76/1", "name": "盧廉若公園" },
+                { "id": "M84/2", "name": "高士德/培正" },
+                { "id": "M92", "name": "俾利喇/高士德" },
+                { "id": "M39", "name": "澳廣視" },
+                { "id": "M28/1", "name": "黑沙環馬路" },
+                { "id": "M228", "name": "祐漢第二街" }
+            ]}
+        },
+        "23": {
+            num: "23",
+            isLoop: true,
+            "to_A": { label: "青洲 ↺ 旅遊塔 (循環線)", stops: [
+                { "id": "M209/1", "name": "青洲總站" },
+                { "id": "M205", "name": "跨境工業區" },
+                { "id": "M211", "name": "青洲/鴨涌河" },
+                { "id": "M25", "name": "青洲/自來水公司" },
+                { "id": "M22", "name": "青洲/聖德蘭學校" },
+                { "id": "M31", "name": "白朗古/跑狗場" },
+                { "id": "M271", "name": "市政狗房" },
+                { "id": "M105", "name": "望廈炮台" },
+                { "id": "M104", "name": "觀音堂" },
+                { "id": "M46/1", "name": "鮑思高球場" },
+                { "id": "M61/2", "name": "二龍喉公園" },
+                { "id": "M117", "name": "羅理基/馬六甲街" },
+                { "id": "M241", "name": "金蓮花廣場" },
+                { "id": "M71", "name": "廈門街/澳門理工大學" },
+                { "id": "M156", "name": "高美士/南園大廈" },
+                { "id": "M253", "name": "宋玉生廣場/建興龍" },
+                { "id": "M250", "name": "新口岸/柏嘉街" },
+                { "id": "M263", "name": "仙德麗街" },
+                { "id": "M172/5", "name": "亞馬喇前地(B車道)" },
+                { "id": "M187", "name": "區華利前地" },
+                { "id": "M199", "name": "南灣湖景大馬路" },
+                { "id": "M178", "name": "立法會前地" },
+                { "id": "M177", "name": "澳門旅遊塔" },
+                { "id": "M176", "name": "初級法院刑事大樓" },
+                { "id": "M99", "name": "高士德/紅街市" },
+                { "id": "M94", "name": "沙梨頭南街/蘭花前地" },
+                { "id": "M19", "name": "白朗古將軍馬路" },
+                { "id": "M21/1", "name": "青洲/嘉應花園" },
+                { "id": "M273", "name": "青茂/青葱大廈" },
+                { "id": "M210", "name": "青洲/美樂花園" },
+                { "id": "M267", "name": "工業園街" },
+                { "id": "M209/1", "name": "青洲總站" }
+            ]}
+        },
+        "25": {
+            num: "25",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 路環市區 (循環線)", stops: [
+                { "id": "M1/12", "name": "關閘總站(C車道)" },
+                { "id": "M7/3", "name": "關閘馬路" },
+                { "id": "M271", "name": "市政狗房" },
+                { "id": "M105", "name": "望廈炮台" },
+                { "id": "M272", "name": "愉景花園" },
+                { "id": "M61/2", "name": "二龍喉公園" },
+                { "id": "M73/1", "name": "得勝花園" },
+                { "id": "M270/1", "name": "塔石體育館" },
+                { "id": "M153", "name": "水坑尾/公共行政大樓" },
+                { "id": "M173", "name": "約翰四世大馬路" },
+                { "id": "M172/14", "name": "亞馬喇前地(E車道)" },
+                { "id": "T403", "name": "史伯泰/麗景灣" },
+                { "id": "T402", "name": "泉灣花園" },
+                { "id": "T309", "name": "泉亮花園" },
+                { "id": "T313", "name": "氹仔茵景園" },
+                { "id": "T315", "name": "氹仔CEM貨倉" },
+                { "id": "T375", "name": "連貫公路/新濠天地" },
+                { "id": "T380", "name": "連貫公路/倫敦人" },
+                { "id": "T379", "name": "連貫公路/巴黎人花園" },
+                { "id": "T359", "name": "蓮花圓形地" },
+                { "id": "T355/1", "name": "蓮花路停車場" },
+                { "id": "C688/1", "name": "和諧廣場/業興大廈" },
+                { "id": "C691", "name": "樂居大馬路/居雅大廈" },
+                { "id": "C652", "name": "安順大廈" },
+                { "id": "C655", "name": "石排灣郊野公園" },
+                { "id": "C657", "name": "路環警察訓練營-1" },
+                { "id": "C686", "name": "路環市區/衛生站" },
+                { "id": "C656", "name": "路環警察訓練營-2" },
+                { "id": "C654/3", "name": "聯生圓形地總站" },
+                { "id": "C653", "name": "金峰南岸/金磐峰" },
+                { "id": "C692", "name": "樂居大馬路/樂群樓" },
+                { "id": "C689/1", "name": "和諧廣場/樂群樓" },
+                { "id": "T360", "name": "連貫公路/新濠影匯" },
+                { "id": "T376/2", "name": "連貫公路/巴黎人" },
+                { "id": "T363/2", "name": "連貫公路/威尼斯人" },
+                { "id": "T306", "name": "氹仔嘉樂庇馬路" },
+                { "id": "T314/2", "name": "信虹花園" },
+                { "id": "T311/1", "name": "百利寶花園" },
+                { "id": "T308/1", "name": "氹仔電訊" },
+                { "id": "T300", "name": "史伯泰/盧廉若" },
+                { "id": "T330/1", "name": "蘇利安圓形地" },
+                { "id": "M172/16", "name": "亞馬喇前地(G車道)" },
+                { "id": "M160/1", "name": "十月一號前地" },
+                { "id": "M144/2", "name": "水坑尾/天神巷" },
+                { "id": "M76/2", "name": "盧廉若公園" },
+                { "id": "M84/1", "name": "高士德/培正" },
+                { "id": "M91", "name": "高士德/亞利鴉架街" },
+                { "id": "M14", "name": "蓮峰游泳池" },
+                { "id": "M8/1", "name": "巴波沙/新城市" },
+                { "id": "M1/12", "name": "關閘總站(C車道)" }
+            ]}
+        },
+        "25AX": {
+            num: "25AX",
+            "to_A": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M248", name: "關閘東側上落客區"}, 
+                {id: "M50", name: "勞動節大馬路/廣華"}, 
+                {id: "M172/14", name: "亞馬喇前地(E 車道)"}, 
+                {id: "T403", name: "史伯泰/麗景灣"}, 
+                {id: "T309", name: "泉亮花園"}, 
+                {id: "T375", name: "連貫公路/新濠天地"}, 
+                {id: "T380", name: "連貫公路/倫敦人"}, 
+                {id: "C690/2", name: "蝴蝶谷大馬路總站(A 車道)"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+            {id: "C690/2", name: "蝴蝶谷大馬路總站(A 車道)"},
+                {id: "C689/2", name: "和諧廣場/樂群樓"}, 
+                {id: "T376/2", name: "連貫公路/巴黎人"}, 
+                {id: "T363/2", name: "連貫公路/威尼斯人"}, 
+                {id: "T311/1", name: "百利寶花園"}, 
+                {id: "T308/1", name: "氹仔電訊"}, 
+                {id: "M172/16", name: "亞馬喇前地(G車道)"}, 
+                {id: "M64", name: "黑沙環新街/南華"},
+                {id: "M248", name: "關閘東側上落客區"}
+            ]}
+        },
+        "25B": {
+            num: "25B",
+            "to_A": { label: "往 橫琴澳方口岸", stops: [
+                {id: "M1/16", name: "關閘總站 (B 車道)"},
+                {id: "M63", name: "紀念孫中山公園"},
+                {id: "M5", name: "街總社區服務大樓"},
+                {id: "M31", name: "白朗古/跑狗場"},
+                {id: "M271", name: "市政狗房"},
+                {id: "M105", name: "望廈炮台"},
+                {id: "M272", name: "愉景花園"},
+                {id: "M61/2", name: "二龍喉公園"},
+                {id: "M73/1", name: "得勝花園"},
+                {id: "M270/1", name: "塔石體育館"},
+                {id: "M153", name: "水坑尾/公共行政大樓"},
+                {id: "M173", name: "約翰四世大馬路"},
+                {id: "M172/13", name: "亞馬喇前地 (E 車道)"},
+                {id: "T403", name: "史伯泰/麗景灣"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "T310/1", name: "泉裕豪庭"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T304/2", name: "澳門運動場"},
+                {id: "T347", name: "運動場/體育中心"},
+                {id: "T364/2", name: "望德聖母灣馬路/軍營"},
+                {id: "T366", name: "望德聖母灣馬路/紅樹林"},
+                {id: "T375", name: "連貫公路/新濠天地"},
+                {id: "T414", name: "永進馬路/美獅美高梅"},
+                {id: "T415", name: "路氹新城"},
+                {id: "C700", name: "澳門鏡湖護理學院"},
+                {id: "T385", name: "蓮花路/蓮花圓形地-1"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T560/2", name: "橫琴澳方口岸"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "T560/2", name: "橫琴澳方口岸"},
+                {id: "T372", name: "蓮花路/新濠影匯"},
+                {id: "T360", name: "連貫公路/新濠影匯"},
+                {id: "T376/2", name: "連貫公路/巴黎人"},
+                {id: "T363/2", name: "連貫公路/威尼斯人"},
+                {id: "T367", name: "望德聖母灣馬路/連貫公路"},
+                {id: "T365/1", name: "排角/銀河"},
+                {id: "T361", name: "運動場/賽馬會"},
+                {id: "T305/1", name: "華寶花園"},
+                {id: "T339/1", name: "花城公園"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T308/1", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰/盧廉若"},
+                {id: "T300", name: "蘇利安圓形地"},
+                {id: "T300", name: "亞馬喇前地(G 車道)"},
+                {id: "M160/1", name: "十月一號前地"},
+                {id: "M158/1", name: "北京街 / 假日酒店"},
+                {id: "M243", name: "何賢公園"},
+                {id: "M157", name: "治安警察局"},
+                {id: "M144/2", name: "水坑尾 / 天神巷"},
+                {id: "M76/2", name: "盧廉若公園"},
+                {id: "M84/1", name: "高士德 / 培正"},
+                {id: "M91", name: "高士德 / 亞利鴉架街"},
+                {id: "M19", name: "白朗古將軍馬路"},
+                {id: "M4/2", name: "鄭觀應公立學校"},
+                {id: "M1/16", name: "關閘總站 (B 車道)"}
+            ]}
+        },
+        "25BS": {
+            num: "25BS",
+            isLoop: true,
+            "to_A": { label: "橫琴澳方口岸 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "T560/1", name: "橫琴澳方口岸"},
+                {id: "T372", name: "蓮花路/新濠影匯"},
+                {id: "T360", name: "連貫公路/新濠影匯"},
+                {id: "T376/2", name: "連貫公路/巴黎人"},
+                {id: "T367", name: "望德聖母灣馬路/連貫公路"},
+                {id: "T366", name: "望德聖母灣馬路/紅樹林"},
+                {id: "T375", name: "連貫公路/新濠天地"},
+                {id: "T380", name: "連貫公路/倫敦人"},
+                {id: "T379", name: "連貫公路/巴黎人花園"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T560/1", name: "橫琴澳方口岸"}
+            ]}
+        },
+        "26": {
+            num: "26",
+            isLoop: true,
+            "to_A": { label: "筷子基北灣 ↺ 路環市區 (循環線)", stops: [
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M10", name: "臺山街市"},
+                {id: "M16/1", name: "提督馬路 / 雅廉訪"},
+                {id: "M109", name: "提督 / 高士德"},
+                {id: "M112", name: "沙梨頭 / 華寶工業大廈"},
+                {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "栢港停車場"},
+                {id: "M136/2", name: "粵通碼頭"},
+                {id: "M139/2", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M188", name: "河邊新街 / 下環"},
+                {id: "M203/2", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "M182/1", name: "旅遊塔 / 行車隧道"},
+                {id: "T431", name: "西灣大穚 / 海洋大馬路"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T338", name: "海洋花園衛生中心"},
+                {id: "T306/3", name: "柯維納馬路 (A 車道)"},
+                {id: "T302/2", name: "南新花園"},
+                {id: "T305/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T408/1", name: "湖畔大廈 (A 車道)"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T345/5", name: "氹仔客運碼頭 (A 車道)"},
+                {id: "T344", name: "機場倉庫"},
+                {id: "T356/1", name: "澳門機場"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/2", name: "偉龍 / 科技大學"},
+                {id: "T375", name: "連貫公路 / 新濠天地"},
+                {id: "T380", name: "連貫公路 / 倫敦人"},
+                {id: "T379", name: "連貫公路 / 巴黎人花園"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "T355/1", name: "蓮花路停車場"},
+                {id: "C688/1", name: "和諧廣場 / 業興大廈"},
+                {id: "C691", name: "樂居大馬路 / 居雅大廈"},
+                {id: "C652", name: "安順大廈"},
+                {id: "C655", name: "石排灣郊野公園"},
+                {id: "C657", name: "路環員警訓練營 - 1"},
+                {id: "C686", name: "路環市區 / 衛生站"},
+                {id: "C656", name: "路環員警訓練營 - 2"},
+                {id: "C654/3", name: "聯生圓形地總站"},
+                {id: "C653", name: "金峰南岸 / 金翠峰"},
+                {id: "C692", name: "樂居大馬路 / 樂群樓"},
+                {id: "C689/1", name: "和諧廣場 / 樂群樓"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/1", name: "連貫公路 / 巴黎人"},
+                {id: "T363/1", name: "連貫公路 / 威尼斯人"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T406", name: "機場圓形地 / 偉龍"},
+                {id: "T345/1", name: "氹仔客運碼頭 (B 車道)"},
+                {id: "T302", name: "百安馬路"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T304/2", name: "澳門運動場"},
+                {id: "T307", name: "賽馬會"},
+                {id: "T306/2", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫莉苑"},
+                {id: "T430", name: "海洋花園 / 玫瑰苑"},
+                {id: "M177", name: "澳門旅遊塔"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/2", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/1", name: "河邊新街 / 李道巷"},
+                {id: "M137/2", name: "內港客運碼頭"},
+                {id: "M132/1", name: "十六浦"},
+                {id: "M200", name: "沙欄仔"},
+                {id: "M201", name: "白鴿巢前地"},
+                {id: "M121", name: "連勝 / 鏡湖醫院"},
+                {id: "M119", name: "永樂戲院"},
+                {id: "M113", name: "提督 / 紅街市"},
+                {id: "M94", name: "沙梨頭南街 / 蘭花前地"},
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"}
+            ]}
+        },
+        "26A": {
+            num: "26A",
+            "to_A": { label: "往 黑沙海灘", stops: [
+                {id: "C664", name: "竹灣泳池 - 1"},
+                {id: "C666", name: "竹灣馬路 - 1"},
+                {id: "C677", name: "竹灣燒烤公園 - 1"},
+                {id: "C667", name: "竹灣海灘 - 1"},
+                {id: "C676", name: "竹灣豪園 - 1"},
+                {id: "C680", name: "海蘭花園 / 蘭苑"},
+                {id: "C691/1", name: "黑沙海灘"},
+                {id: "C691", name: "樂居大馬路 / 居雅大廈"},
+                {id: "C652", name: "安順大廈"},
+                {id: "C655", name: "石排灣郊野公園"},
+                {id: "C657", name: "路環警察訓練營 - 1"},
+                {id: "C660", name: "路環居民大會堂"},
+                {id: "C662", name: "少年感化院 - 1"},
+                {id: "T375", name: "連貫公路 / 新濠天地"},
+                {id: "T380", name: "連貫公路 / 倫敦人"},
+                {id: "T379", name: "連貫公路 / 巴黎人花園"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "T355/1", name: "蓮花路停車場"},
+                {id: "C688/1", name: "和諧廣場 / 業興大廈"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T344/2", name: "澳門運動場"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T364/2", name: "望德聖母灣馬路 / 軍營"},
+                {id: "T366", name: "望德聖母灣馬路 / 紅樹林"},
+                {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "栢港停車場"},
+                {id: "M143", name: "新馬路 / 爐石塘"},
+                {id: "M170/1", name: "殷皇子馬路"},
+                {id: "M172/15", name: "亞馬喇前地 (F 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M10", name: "台山街市"},
+                {id: "M16/1", name: "提督馬路 / 維廉訪"},
+                {id: "M109", name: "提督 / 高士德"},
+                {id: "M112", name: "沙梨頭 / 華寶工業大廈"}
+            ]},
+            "to_B": { label: "往 筷子基北灣", stops: [
+                {id: "M129", name: "沙梨頭街市"},
+                {id: "M114", name: "沙梨頭海邊街"},
+                {id: "M113", name: "提督 / 紅街市"},
+                {id: "M14", name: "蓮峰游泳池"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M211/1", name: "青洲 / 嘉應花園"},
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"},
+                {id: "M171/2", name: "中區 / 殷皇子馬路"},
+                {id: "M134", name: "新馬路 / 華僑"},
+                {id: "M132/1", name: "十六浦"},
+                {id: "T325/1", name: "華寶花園"},
+                {id: "T339/1", name: "花城公園"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T308/3", name: "飛仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M172/3", name: "亞馬喇前地 (A 車道)"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/1", name: "連貫公路 / 巴黎人"},
+                {id: "T363/1", name: "連貫公路 / 威尼斯人"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T365/2", name: "排角 / 銀河"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "C669/2", name: "黑沙海灘"},
+                {id: "C687", name: "海蘭花園 / 黑沙"},
+                {id: "C675", name: "竹灣豪園 - 2"},
+                {id: "C668", name: "竹灣海灘 - 2"},
+                {id: "C678", name: "竹灣燒烤公園 - 2"},
+                {id: "C665", name: "竹灣馬路 - 2"},
+                {id: "C663", name: "竹灣泳池 - 2"},
+                {id: "C661", name: "少年感化院 - 2"},
+                {id: "C659", name: "路環市區 / 打纜街"},
+                {id: "C656", name: "路環警察訓練營 - 2"},
+                {id: "C654/2", name: "聯生圓形地總站"},
+                {id: "C653", name: "金峰南岸 / 金譽峰"},
+                {id: "C692", name: "樂居大馬路 / 樂群樓"},
+                {id: "C689/1", name: "和諧廣場 / 樂群樓"}
+            ]}
+        },
+        "27": {
+            num: "27",
+            isLoop: true,
+            "to_A": { label: "望廈 ↺ 青洲 (循環線)", stops: [
+                {id: "M32/4", name: "望廈總站"},
+                {id: "M215", name: "福泰工業大廈"},
+                {id: "M219", name: "勞動節大馬路"},
+                {id: "M235/2", name: "東北大馬路 / 保利達"},
+                {id: "M247", name: "海上居"},
+                {id: "M9", name: "關閘廣場"},
+                {id: "M281", name: "祐漢第一街"},
+                {id: "M11", name: "拱形馬路 / 蓮峰廟"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M211/1", name: "青洲 / 嘉應花園"},
+                {id: "M273", name: "青茂 / 青蔥大廈"},
+                {id: "M210", name: "青洲 / 美樂花園"},
+                {id: "M267", name: "工業園街"},
+                {id: "M209/2", name: "青洲總站"},
+                {id: "M205", name: "跨境工業區"},
+                {id: "M211", name: "青洲 / 鴨涌河"},
+                {id: "M6", name: "青茂 / 鴨涌河變電站"},
+                {id: "M13", name: "李寶椿街"},
+                {id: "M11/4", name: "關閘總站 (E 車道)"},
+                {id: "M222/1", name: "看台街"},
+                {id: "M244", name: "中心街"},
+                {id: "M236", name: "黑沙環中街 / 黑沙環衛生中心"},
+                {id: "M2", name: "東方明珠總站"},
+                {id: "M232", name: "勞動節街 / 祐華"},
+                {id: "M32/4", name: "望廈總站"}
+            ]}
+        },
+        "28A": {
+            num: "28A",
+            isLoop: true,
+            "to_A": { label: "外港碼頭 ↺ 柯維納馬路 (循環線)", stops: [
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M160/2", name: "十月一號前地"},
+                {id: "M158/2", name: "北京街 / 假日酒店"},
+                {id: "M161", name: "高美士 / 利澳"},
+                {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士 / 馬六甲街停車場"},
+                {id: "M239/9", name: "外港碼頭 (落客區)"},
+                {id: "T308/1", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "T323", name: "黑橋 / 地堡街"},
+                {id: "T344/2", name: "澳門運動場"},
+                {id: "T326/5", name: "柯維納馬路 (A 車道)"},
+                {id: "T322/1", name: "南新花園"},
+                {id: "T325/1", name: "華寶花園"},
+                {id: "T339/1", name: "花城公園"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T304", name: "飛仔大中華廣場"},
+                {id: "T310/1", name: "泉裕嘉庭"},
+                {id: "T318", name: "泉悅花園"},
+                {id: "T319", name: "嘉模泳池"},
+                {id: "T320", name: "氹仔官也街"},
+                {id: "T321/2", name: "飛仔中葡小學"}
+            ]}
+        },
+        "28B": {
+            num: "28B",
+            isLoop: true,
+            "to_A": { label: "青洲 ↺ 媽閣 (循環線)", stops: [
+                {id: "M209/1", name: "青洲總站"},
+                {id: "M205", name: "跨境工業區"},
+                {id: "M211", name: "青洲 / 鴨涌河"},
+                {id: "M25", name: "青洲 / 自來水公司"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M10", name: "台山街市"},
+                {id: "M27", name: "關閘馬路 / 三角花園"},
+                {id: "M29", name: "慕拉士馬路"},
+                {id: "M36", name: "慕拉士巷"},
+                {id: "M48", name: "慕拉士 / 飛通大廈"},
+                {id: "M52", name: "漁翁街 / 勞工事務局"},
+                {id: "M239/2", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M241", name: "金蓮花廣場"},
+                {id: "M71", name: "廈門街 / 澳門理工大學"},
+                {id: "M155", name: "東方拱門"},
+                {id: "M157", name: "治安警察局"},
+                {id: "M162", name: "中華廣場"},
+                {id: "M187", name: "區華利前地"},
+                {id: "M180", name: "風順堂街"},
+                {id: "M191", name: "亞婆井前地"},
+                {id: "M174", name: "海事及水務局"},
+                {id: "M203/2", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "M197", name: "半邊橙 / 迅發花園"},
+                {id: "M195", name: "西灣 / 大興大廈"},
+                {id: "M192", name: "民國馬路"},
+                {id: "M181", name: "燒灰爐"},
+                {id: "M179", name: "巴掌圍"},
+                {id: "M167", name: "南灣大馬路 / 時代"},
+                {id: "M168", name: "八角亭"},
+                {id: "M163", name: "賈羅布 / 蘭京"},
+                {id: "M160/2", name: "十月一號前地"},
+                {id: "M158/2", name: "北京街 / 假日酒店"},
+                {id: "M161", name: "高美士 / 利澳"},
+                {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士 / 馬六甲街停車場"},
+                {id: "M53", name: "水塘北角 / 勞工事務局"},
+                {id: "M49", name: "望信樓 / 慕拉士政府綜合服務中心 - 1"},
+                {id: "M35/1", name: "慕拉士馬路 / 望善樓"},
+                {id: "M28/2", name: "黑沙環馬路"},
+                {id: "M11", name: "拱形馬路 / 蓮峰廟"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M211/1", name: "青洲 / 嘉應花園"},
+                {id: "M24", name: "青洲 / 聖若瑟中學"},
+                {id: "M208", name: "青翠花園"},
+                {id: "M209/1", name: "青洲總站"}
+            ]}
+        },
+        "28C": {
+            num: "28C",
+            isLoop: true,
+            "to_A": { label: "回力 ↺ 看台街/騎士馬路 (循環線)", stops: [
+                {id: "M62", name: "回力"},
+                {id: "M117", name: "羅理基 / 馬六甲街"},
+                {id: "M241", name: "金蓮花廣場"},
+                {id: "M71", name: "廈門街 / 澳門理工大學"},
+                {id: "M155", name: "東方拱門"},
+                {id: "M157", name: "治安警察局"},
+                {id: "M164", name: "加思欄馬路"},
+                {id: "M151", name: "山頂醫院急診大樓"},
+                {id: "M150", name: "得勝斜路"},
+                {id: "M148", name: "東望洋斜巷"},
+                {id: "M76", name: "盧廉若公園"},
+                {id: "M84", name: "高士德 / 培正"},
+                {id: "M92", name: "俾利喇 / 高士德"},
+                {id: "M104", name: "觀音堂"},
+                {id: "M43", name: "螺絲山公園"},
+                {id: "M40", name: "福海花園"},
+                {id: "M28", name: "黑沙環馬路"},
+                {id: "M27", name: "長壽大馬路 / 勝意樓"},
+                {id: "M244", name: "中心街"},
+                {id: "M216", name: "馬場東大馬路"},
+                {id: "M225", name: "看台街 / 騎士馬路"},
+                {id: "M16", name: "提督馬路 / 雅廉訪"},
+                {id: "M98", name: "高士德 / 連勝"},
+                {id: "M88", name: "高士德 / 賈伯樂"},
+                {id: "M72", name: "陳瑞祺中學"},
+                {id: "M149", name: "粵華中學"},
+                {id: "M145", name: "愕斜巷 / 山頂醫院"},
+                {id: "M165", name: "加思欄 / 公共衛生專科大樓"},
+                {id: "M163", name: "賈羅布 / 葡京"},
+                {id: "M160", name: "十月一號前地"},
+                {id: "M158", name: "北京街 / 假日酒店"},
+                {id: "M161", name: "高美士 / 利澳"},
+                {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士 / 馬六甲街停車場"}
+            ]}
+        },
+        "29": {
+            num: "29",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 青洲 (循環線)", stops: [
+                {id: "M268", name: "城市日前地"},
+                {id: "M172/9", name: "亞馬喇前地 (D 車道)"},
+                {id: "M160/2", name: "十月一號前地"},
+                {id: "M158/2", name: "北京街 / 假日酒店"},
+                {id: "M161", name: "高美士 / 利澳"},
+                {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士 / 馬六甲街停車場"},
+                {id: "M62/1", name: "回力"},
+                {id: "M53", name: "水塘北角 / 勞工事務局"},
+                {id: "M49", name: "望信樓 / 慕拉士政府綜合服務中心 - 1"},
+                {id: "M35/1", name: "慕拉士馬路 / 望善樓"},
+                {id: "M28/2", name: "黑沙環馬路"},
+                {id: "M278", name: "巴波沙 / 李寶椿街"},
+                {id: "M18/10", name: "牧場街總站 (D 車道)"},
+                {id: "M67", name: "青茂口岸"},
+                {id: "M273", name: "青茂 / 青蔥大廈"},
+                {id: "M208", name: "青翠花園"},
+                {id: "M205", name: "跨境工業區"},
+                {id: "M211", name: "青洲 / 鴨涌河"},
+                {id: "M6", name: "青茂 / 鴨涌河變電站"},
+                {id: "M4/1", name: "鄭觀應公立學校"},
+                {id: "M281", name: "祐漢第一街"},
+                {id: "M29", name: "慕拉士馬路"},
+                {id: "M36", name: "慕拉士巷"},
+                {id: "M48", name: "慕拉士 / 飛通大廈"},
+                {id: "M52", name: "漁翁街 / 勞工事務局"},
+                {id: "M239/2", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M241", name: "金蓮花廣場"},
+                {id: "M71", name: "廈門街 / 澳門理工大學"},
+                {id: "M155", name: "東方拱門"},
+                {id: "M157", name: "治安警察局"},
+                {id: "M163", name: "賈羅布 / 葡京"},
+                {id: "M262", name: "城市日大馬路 / 波爾圖街"}
+            ]}
+        },
+        "30": {
+            num: "30",
+            isLoop: true,
+            "to_A": { label: "青洲坊 ↺ 氹仔中央公園 (循環線)", stops: [
+                {id: "M20/6", name: "青洲坊總站 (C 車道)"},
+                {id: "M13", name: "李寶椿街"},
+                {id: "M1/14", name: "關閘總站 (B 車道)"},
+                {id: "M222/2", name: "看台街"},
+                {id: "M220", name: "祐漢街市"},
+                {id: "M224", name: "永康街 / 麗華"},
+                {id: "M30", name: "黑沙環第五街"},
+                {id: "M36", name: "慕拉士巷"},
+                {id: "M234", name: "東北大馬路 / 海濱"},
+                {id: "M235/1", name: "東北大馬路 / 保利達"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T318", name: "泉悅花園"},
+                {id: "T319", name: "嘉模泳池"},
+                {id: "T320", name: "氹仔官也街"},
+                {id: "T321/2", name: "氹仔中葡小學"},
+                {id: "T323", name: "黑橋 / 地堡街"},
+                {id: "T324/2", name: "澳門運動場"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/4", name: "柯維納馬路 (A 車道)"},
+                {id: "T350", name: "廣東大馬路 / 馬會"},
+                {id: "T353", name: "廣東大馬路 / 濠尚"},
+                {id: "T413", name: "氹仔中央公園 / 哥英布拉街"},
+                {id: "T308/3", name: "氹仔電訊"},
+                {id: "T352", name: "廣東大馬路 / 濠景"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T408/5", name: "湖畔大廈 (C 車道)"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "M64", name: "黑沙環新街 / 南華"},
+                {id: "M206", name: "黑沙環新街 / 建華"},
+                {id: "M246", name: "永華街"},
+                {id: "M244", name: "中心街"},
+                {id: "M216", name: "馬場東大馬路"},
+                {id: "M63", name: "紀念孫中山公園"},
+                {id: "M20/6", name: "青洲坊總站 (C 車道)"}
+            ]}
+        },
+        "30X": {
+            num: "30X",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "M248", name: "關閘東側上落客區"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T365/1", name: "排角 / 銀河"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T412", name: "氹仔中央公園 / 成都街"},
+                {id: "T352", name: "廣東大馬路 / 濠景"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "M64", name: "黑沙環新街 / 南華"},
+                {id: "M206", name: "黑沙環新街 / 建華"},
+                {id: "M226", name: "勞動節街 / 中葡職業技術學校"},
+                {id: "M236", name: "黑沙環中街 / 黑沙環衛生中心"},
+                {id: "M248", name: "關閘東側上落客區"}
+            ]}
+        },
+        "32": {
+            num: "32",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 旅遊塔 (循環線)", stops: [
+                {id: "M26/3", name: "筷子基總站"},
+                {id: "M10", name: "台山街市"},
+                {id: "M16/2", name: "提督馬路 / 雅廉訪"},
+                {id: "M98", name: "高士德 / 連勝"},
+                {id: "M88", name: "高士德 / 賈伯樂"},
+                {id: "M239/2", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M241", name: "金蓮花廣場"},
+                {id: "M71", name: "廈門街 / 澳門理工大學"},
+                {id: "M155", name: "東方拱門"},
+                {id: "M157", name: "治安警察局"},
+                {id: "M172/5", name: "亞馬喇前地 (B 車道)"},
+                {id: "M187", name: "區華利前地"},
+                {id: "M199", name: "南灣湖景大馬路"},
+                {id: "M178", name: "立法會前地"},
+                {id: "M177", name: "澳門旅遊塔"},
+                {id: "M176", name: "初級法院刑事大樓"},
+                {id: "M181", name: "燒灰爐"},
+                {id: "M179", name: "巴掌圍"},
+                {id: "M69/2", name: "葡京酒店"},
+                {id: "M160/2", name: "十月一號前地"},
+                {id: "M158/2", name: "北京街 / 假日酒店"},
+                {id: "M161", name: "高美士 / 利澳"},
+                {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士 / 馬六甲街停車場"},
+                {id: "M66", name: "水塘馬路"},
+                {id: "M61/2", name: "二龍喉公園"},
+                {id: "M84/2", name: "高士德 / 培正"},
+                {id: "M99", name: "高士德 / 紅街市"},
+                {id: "M94", name: "沙梨頭南街 / 蘭花前地"},
+                {id: "M108/1", name: "俾若翰街 / 綠楊花園"},
+                {id: "M26/3", name: "筷子基總站"}
+            ]}
+        },
+        "33": {
+            num: "33",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 柯維納馬路 (循環線)", stops: [
+                {id: "M26/4", name: "筷子基總站"},
+                {id: "M10", name: "台山街市"},
+                {id: "M16/1", name: "提督馬路 / 雅廉訪"},
+                {id: "M109", name: "提督 / 高士德"},
+                {id: "M112", name: "沙梨頭 / 華寶工業大廈"},
+                {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "栢港停車場"},
+                {id: "M143", name: "新馬路 / 爐石塘"},
+                {id: "M170/1", name: "殷皇子馬路"},
+                {id: "M172/11", name: "亞馬喇前地 (D 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T304", name: "氹仔大中華廣場"},
+                {id: "T310/1", name: "泉裕嘉庭"},
+                {id: "T318", name: "泉悅花園"},
+                {id: "T319", name: "嘉模泳池"},
+                {id: "T320", name: "氹仔官也街"},
+                {id: "T321/2", name: "氹仔中葡小學"},
+                {id: "T323", name: "黑橋 / 地堡街"},
+                {id: "T324/2", name: "澳門運動場"},
+                {id: "T326/5", name: "柯維納馬路 (A 車道)"},
+                {id: "T332/1", name: "南新花園"},
+                {id: "T325/1", name: "華寶花園"},
+                {id: "T339/1", name: "花城公園"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T308/3", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M172/3", name: "亞馬喇前地 (A 車道)"},
+                {id: "M171/2", name: "中區 / 殷皇子馬路"},
+                {id: "M134", name: "新馬路 / 華僑"},
+                {id: "M132/1", name: "十六浦"},
+                {id: "M129", name: "沙梨頭街市"},
+                {id: "M114", name: "沙梨頭海邊街"},
+                {id: "M113", name: "提督 / 紅街市"},
+                {id: "M14", name: "蓮峰游泳池"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M31", name: "白朗古 / 跑狗場"},
+                {id: "M26/4", name: "筷子基總站"}
+            ]}
+        },
+        "34": {
+            num: "34",
+            "to_A": { label: "往 海洋花園", stops: [
+                {id: "M20/2", name: "青洲坊總站 (A 車道)"},
+                {id: "M4/1", name: "鄭觀應公立學校"},
+                {id: "M1/14", name: "關閘總站 (B 車道)"},
+                {id: "M222/2", name: "看台街"},
+                {id: "M220", name: "祐漢街市"},
+                {id: "M224", name: "永康街 / 麗華"},
+                {id: "M30", name: "黑沙環第五街"},
+                {id: "M36", name: "慕拉士巷"},
+                {id: "M234", name: "東北大馬路 / 海濱"},
+                {id: "M235/1", name: "東北大馬路 / 保利達"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T318", name: "泉悅花園"},
+                {id: "T319", name: "嘉模泳池"},
+                {id: "T320", name: "氹仔官也街"},
+                {id: "T321/2", name: "氹仔中葡小學"},
+                {id: "T323", name: "黑橋 / 地堡街"},
+                {id: "T324/2", name: "澳門運動場"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/1", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T336/1", name: "海洋花園瞭望台"}
+            ]},
+            "to_B": { label: "往 青洲坊", stops: [
+                {id: "T336/1", name: "海洋花園瞭望台"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T338", name: "海洋花園衛生中心"},
+                {id: "T326/4", name: "柯維納馬路 (A 車道)"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T408/5", name: "湖畔大廈 (C 車道)"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "M286", name: "東方明珠大馬路 / 樂居"},
+                {id: "M51", name: "東北大馬路 / 廣華"},
+                {id: "M233", name: "東北大馬路 / 東華"},
+                {id: "M35/2", name: "慕拉士馬路 / 望善樓"},
+                {id: "M28/2", name: "黑沙環馬路"},
+                {id: "M276", name: "馬場海邊馬路"},
+                {id: "M278", name: "巴波沙 / 李寶椿街"},
+                {id: "M18/10", name: "牧場街總站 (D 車道)"},
+                {id: "M20/2", name: "青洲坊總站 (A 車道)"}
+            ]}
+        },
+        "35": {
+            num: "35",
+            isLoop: true,
+            "to_A": { label: "蘇利安圓形地 ↺ 澳門協和醫院 (循環線)", stops: [
+                {id: "T330/4", name: "蘇利安圓形地"},
+                {id: "T336/1", name: "海洋花園瞭望台"},
+                {id: "T307", name: "宋玉生博士圓形地"},
+                {id: "T304", name: "氹仔大中華廣場"},
+                {id: "T310/2", name: "泉裕嘉庭"},
+                {id: "T408/2", name: "湖畔大廈 (A 車道)"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T324/1", name: "澳門運動場"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T364/1", name: "望德聖母灣馬路 / 軍營"},
+                {id: "T366", name: "望德聖母灣馬路 / 紅樹林"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T417", name: "科大 / 機場貨運站"},
+                {id: "T404", name: "駕駛學習暨考試中心"},
+                {id: "T418", name: "機場大馬路 / 輕軌車廠"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T435", name: "溜冰路 / 葡京人"},
+                {id: "T349", name: "路環電廠圓形地"},
+                {id: "C701", name: "澳門協和醫院"},
+                {id: "C702", name: "澳門協和醫院 / 綜合服務大樓"},
+                {id: "T436", name: "溜冰路 / 東亞運體育館"},
+                {id: "T434", name: "機場大馬路 / 上葡京"},
+                {id: "T419", name: "機場大馬路 / 永利皇宮"},
+                {id: "T407", name: "霍英東馬路 / 永利皇宮"},
+                {id: "T392", name: "霍英東馬路 / 新濠天地"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T365/2", name: "排角 / 銀河"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T351", name: "布拉干薩街"},
+                {id: "T353", name: "廣東大馬路 / 濠尚"},
+                {id: "T346", name: "廣東大馬路 / 鴻發"},
+                {id: "T301", name: "盧廉若 / 菩提園"},
+                {id: "T302", name: "盧廉若 / 葡京花園"},
+                {id: "T332/1", name: "南新花園"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/1", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫荊苑"},
+                {id: "T330/2", name: "蘇利安圓形地"}
+            ]}
+        },
+        "36": {
+            num: "36",
+            isLoop: true,
+            "to_A": { label: "蘇利安圓形地 ↺ 澳門機場 (循環線)", stops: [
+                {id: "T330/4", name: "蘇利安圓形地"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T338", name: "海洋花園衛生中心"},
+                {id: "T326/3", name: "柯維納馬路 (A 車道)"},
+                {id: "T350", name: "廣東大馬路 / 馬會"},
+                {id: "T353", name: "廣東大馬路 / 濠尚"},
+                {id: "T413", name: "氹仔中央公園 / 哥英布拉街"},
+                {id: "T310/2", name: "泉裕嘉庭"},
+                {id: "T408/1", name: "湖畔大廈 (A 車道)"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T345/4", name: "氹仔客運碼頭 (A 車道)"},
+                {id: "T344", name: "機場倉庫"},
+                {id: "T356/3", name: "澳門機場"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T408/2", name: "湖畔大廈 (A 車道)"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T412", name: "氹仔中央公園 / 成都街"},
+                {id: "T352", name: "廣東大馬路 / 濠景"},
+                {id: "T332/1", name: "南新花園"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/1", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫荊苑"},
+                {id: "T330/2", name: "蘇利安圓形地"}
+            ]}
+        },
+        "37": {
+            num: "37",
+            isLoop: true,
+            "to_A": { label: "松樹尾 ↺ 信安馬路 (循環線)", stops: [
+                {id: "T440", name: "松樹尾總站"},
+                {id: "T324/1", name: "澳門運動場"},
+                {id: "T369", name: "基馬拉斯 / 氹仔中央公園"},
+                {id: "T310/2", name: "泉裕嘉庭"},
+                {id: "T408/1", name: "湖畔大廈 (A 車道)"},
+                {id: "T401", name: "雞頸馬路 / 考思 - 1"},
+                {id: "T410", name: "雞頸馬路 / 考思 - 2"},
+                {id: "T411", name: "金皇冠中國大酒店"},
+                {id: "T406", name: "機場圓形地 / 偉龍"},
+                {id: "T322", name: "信安馬路"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T341", name: "聖公會中學"},
+                {id: "T303", name: "澳門旅遊大學"},
+                {id: "T305", name: "城市大學"},
+                {id: "T307", name: "宋玉生博士圓形地"},
+                {id: "T352", name: "廣東大馬路 / 濠景"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T440", name: "松樹尾總站"},
+            ]}
+        },
+        "39": {
+            num: "39",
+            isLoop: true,
+            "to_A": { label: "新口岸/科英布拉街 ↺ 湖畔大廈 (循環線)", stops: [
+                {id: "M252", name: "新口岸 / 科英布拉街"},
+                {id: "M263", name: "仙德麗街"},
+                {id: "M172/10", name: "亞馬喇前地 (D 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T413", name: "氹仔中央公園 / 哥英布拉街"},
+                {id: "T310/2", name: "泉裕豪庭"},
+                {id: "T408/10", name: "湖畔大廈 (E 車道)"},
+                {id: "T341", name: "聖公會中學"},
+                {id: "T432/2", name: "日昇樓"},
+                {id: "T428", name: "聚龍明珠 / 榮苑"},
+                {id: "T307", name: "宋玉生博士圓形地"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M262", name: "城市日大馬路 / 波爾園街"},
+                {id: "M252", name: "新口岸 / 科英布拉街"}
+            ]}
+        },
+        "50": {
+            num: "50",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 路環市區 (循環線)", stops: [
+                {id: "M268", name: "城市日前地"},
+                {id: "M251", name: "捐血中心"},
+                {id: "M172/8", name: "亞馬喇前地 (C 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T402", name: "泉灃花園"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T391", name: "霍英東馬路 / 科技大學"},
+                {id: "T399", name: "路氹東 / 永利皇宮"},
+                {id: "T387", name: "東亞運 / 保齡球中心"},
+                {id: "T389", name: "澳門東亞運動會體育館"},
+                {id: "T385", name: "蓮花路 / 蓮花圓形地 - 1"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T560/4", name: "橫琴澳方口岸"},
+                {id: "T372", name: "蓮花路 / 新濠影匯"},
+                {id: "C688/1", name: "和諧廣場 / 業興大廈"},
+                {id: "C691", name: "樂居大馬路 / 居雅大廈"},
+                {id: "C652", name: "安順大廈"},
+                {id: "C655", name: "石排灣郊野公園"},
+                {id: "C657", name: "路環警察訓練營 - 1"},
+                {id: "C686", name: "路環市區 / 衛生站"},
+                {id: "C656", name: "路環警察訓練營 - 2"},
+                {id: "C654/2", name: "聯生圓形地總站"},
+                {id: "C653", name: "金峰南岸 / 金譽峰"},
+                {id: "C692", name: "樂居大馬路 / 樂群樓"},
+                {id: "C689/1", name: "和諧廣場 / 樂群樓"},
+                {id: "T355/1", name: "蓮花路停車場"},
+                {id: "C702", name: "澳門協和醫院 / 綜合服務大樓"},
+                {id: "T388", name: "東亞運 / 巴黎人花園"},
+                {id: "T398", name: "體育館大馬路 / 美獅美高梅"},
+                {id: "T400", name: "路氹東 / 新濠天地"},
+                {id: "T392", name: "霍英東馬路 / 新濠天地"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T308/1", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M160/2", name: "十月一號前地"},
+                {id: "M158/1", name: "北京街 / 假日酒店"},
+                {id: "M253", name: "宋玉生廣場 / 建興龍"},
+                {id: "M250", name: "新口岸 / 柏嘉街"},
+                {id: "M262", name: "城市日大馬路 / 夜麗園街"}
+            ]}
+        },
+        "50B": {
+            num: "50B",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 駕照中心 (循環線)", stops: [
+                {id: "M268", name: "城市日前地"},
+                {id: "M172/10", name: "亞馬喇前地 (D 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T304", name: "氹仔大中華廣場"},
+                {id: "T310/2", name: "泉裕嘉庭"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T417", name: "科大 / 機場貨運站"},
+                {id: "T404", name: "駕駛學習暨考試中心"},
+                {id: "T418", name: "機場大馬路 / 輕軌車廠"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T434", name: "機場大馬路 / 上葡京"},
+                {id: "T419", name: "機場大馬路 / 永利皇宮"},
+                {id: "T407", name: "霍英東馬路 / 永利皇宮"},
+                {id: "T392", name: "霍英東馬路 / 新濠天地"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T308/1", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M262", name: "城市日大馬路 / 夜麗園街"}
+            ]}
+        },
+        "51": {
+            num: "51",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 關閘 (循環線)", stops: [
+                {id: "C690/3", name: "蝴蝶谷大馬路總站 (A 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "T384", name: "蓮花路 / 體育館馬路"},
+                {id: "T436", name: "溜冰路 / 東亞運體育館"},
+                {id: "T434", name: "機場大馬路 / 上葡京"},
+                {id: "T419", name: "機場大馬路 / 永利皇宮"},
+                {id: "T429", name: "機場大馬路 / 科大醫院"},
+                {id: "T317", name: "北安大馬路 / 和睦街"},
+                {id: "M247", name: "海上居"},
+                {id: "M9", name: "關閘廣場"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T354", name: "北安出入境事務大樓"},
+                {id: "T417", name: "科大 / 機場貨運站"},
+                {id: "T418", name: "機場大馬路 / 輕軌車廠"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T435", name: "溜冰路 / 葡京人"},
+                {id: "T348", name: "路環發電廠"},
+                {id: "T385", name: "蓮花路 / 蓮花圓形地 - 1"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/3", name: "蝴蝶谷大馬路總站 (A 車道)"}
+            ]}
+        },
+        "51A":{
+            num: "51A",
+            "to_A": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M93", name: "海擎天總站"},
+                {id: "M108/1", name: "俾若翰街 / 綠楊花園"},
+                {id: "M60", name: "青茂 / 何賢紳士馬路"},
+                {id: "M11/3", name: "關閘總站 (C 車道)"},
+                {id: "M202/2", name: "看台街"},
+                {id: "M244", name: "中心街"},
+                {id: "M219", name: "勞動節大馬路"},
+                {id: "M235/1", name: "東北大馬路 / 保利達"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T345/5", name: "氹仔客運碼頭 (A 車道)"},
+                {id: "T344", name: "機場倉庫"},
+                {id: "T356/1", name: "澳門機場"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/2", name: "偉龍 / 科技大學"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T394", name: "新城大馬路 / 威尼斯人"},
+                {id: "T396", name: "路氹西馬路 / 巴黎人"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/1", name: "蝴蝶谷大馬路總站 (A 車道)"}
+            ]},
+            "to_B": { label: "往 海擎天", stops: [
+                {id: "C690/1", name: "蝴蝶谷大馬路總站 (A 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T378", name: "路氹城馬路 / 新濠影匯"},
+                {id: "T397", name: "路氹西 / 銀河"},
+                {id: "T395", name: "新城大馬路 / 銀河"},
+                {id: "T366", name: "望德聖母灣馬路 / 紅樹林"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T406", name: "機場圓形地 / 偉龍"},
+                {id: "T345/1", name: "氹仔客運碼頭 (B 車道)"},
+                {id: "T317", name: "北安大馬路 / 和睦街"},
+                {id: "M286", name: "東方明珠大馬路 / 樂居"},
+                {id: "M206", name: "黑沙環新街 / 建華"},
+                {id: "M216", name: "馬場東大馬路"},
+                {id: "M63", name: "紀念孫中山公園"},
+                {id: "M67", name: "青茂口岸"},
+                {id: "M65", name: "青茂 / 青洲坊"},
+                {id: "M93", name: "海擎天總站"}
+            ]}
+        },
+        "51X":{
+            num: "51X",
+            "to_A": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M248", name: "關閘東側上落客區"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T354", name: "北安出入境事務大樓"},
+                {id: "T356/1", name: "澳門機場"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T375", name: "連貫公路 / 新濠天地"},
+                {id: "T380", name: "連貫公路 / 倫敦人"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/2", name: "蝴蝶谷大馬路總站 (A 車道)"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "C690/2", name: "蝴蝶谷大馬路總站 (A 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/2", name: "連貫公路 / 巴黎人"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T317", name: "北安大馬路 / 和睦街"},
+                {id: "M247", name: "海上居"},
+                {id: "M248", name: "關閘東側上落客區"}
+            ]}
+        },
+        "52": {
+            num: "52",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "C690/5", name: "蝴蝶谷大馬路總站 (B 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "C650", name: "石排灣馬路 / 擎天匯"},
+                {id: "C683", name: "重型車輛駕考中心"},
+                {id: "T427", name: "澳大河隧 / 西堤馬路"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/2", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫荊苑"},
+                {id: "M172/8", name: "亞馬喇前地 (C 車道)"},
+                {id: "T430", name: "海洋花園 / 玫瑰苑"},
+                {id: "T328", name: "東亞運馬路 / 羅斯福"},
+                {id: "T420", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T422", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "T426", name: "澳大河隧 / 高爾夫俱樂部"},
+                {id: "C682", name: "和諧圓形地"},
+                {id: "C651", name: "路環小型賽車場"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/5", name: "蝴蝶谷大馬路總站 (B 車道)"}
+            ]}
+        },
+        "55": {
+            num: "55",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 司打口 (循環線)", stops: [
+                {id: "C690/4", name: "蝴蝶谷大馬路總站 (B 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "C650", name: "石排灣馬路 / 擎天匯"},
+                {id: "C683", name: "重型車輛駕考中心"},
+                {id: "T427", name: "澳大河隧 / 西堤馬路"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M186/2", name: "河邊新街 / 貨倉巷"},
+                {id: "M140/1", name: "河邊新街 / 李道巷"},
+                {id: "M139/1", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M188", name: "河邊新街 / 下環"},
+                {id: "M203/2", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "T328", name: "東亞運馬路 / 羅斯福"},
+                {id: "T420", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T422", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "T426", name: "澳大河隧 / 高爾夫俱樂部"},
+                {id: "C682", name: "和諧圓形地"},
+                {id: "C651", name: "路環小型賽車場"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/4", name: "蝴蝶谷大馬路總站 (B 車道)"}
+            ]}
+        },
+        "56": {
+            num: "56",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 高士德 (循環線)", stops: [
+                {id: "C690/6", name: "蝴蝶谷大馬路總站 (B 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/2", name: "連貫公路 / 巴黎人"},
+                {id: "T363/2", name: "連貫公路 / 威尼斯人"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T408/6", name: "湖畔大廈 (C 車道)"},
+                {id: "T343", name: "海灣花園 / 海城堡"},
+                {id: "M239/1", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M117", name: "羅理基 / 馬六甲街"},
+                {id: "M155", name: "東方拱門"},
+                {id: "M92", name: "俾利喇 / 高士德"},
+                {id: "M272", name: "愉景花園"},
+                {id: "M61/2", name: "二龍喉公園"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T375", name: "連貫公路 / 新濠天地"},
+                {id: "T380", name: "連貫公路 / 倫敦人"},
+                {id: "T379", name: "連貫公路 / 巴黎人花園"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/6", name: "蝴蝶谷大馬路總站 (B 車道)"}
+            ]}
+        },
+        "59":{
+            num: "59",
+            "to_A": { label: "往 聯生原形地", stops: [
+                {id: "M9", name: "關閘廣場"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T354", name: "北安出入境事務大樓"},
+                {id: "T418", name: "機場大馬路 / 輕軌車廠"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T435", name: "溜冰路 / 葡京人"},
+                {id: "T348", name: "路環發電廠"},
+                {id: "T385", name: "蓮花路 / 蓮花圓形地 - 1"},
+                {id: "C688/1", name: "和諧廣場 / 業興大廈"},
+                {id: "C691", name: "樂居大馬路 / 居雅大廈"},
+                {id: "C652", name: "安順大廈"},
+                {id: "C654/1", name: "聯生圓形地總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "C654/1", name: "聯生圓形地總站"},
+                {id: "C653", name: "金峰南岸 / 金譽峰"},
+                {id: "C692", name: "樂居大馬路 / 樂群樓"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "T386", name: "蓮花路 / 蓮花圓形地 - 2"},
+                {id: "T384", name: "蓮花路 / 體育館馬路"},
+                {id: "T436", name: "溜冰路 / 東亞運體育館"},
+                {id: "T434", name: "機場大馬路 / 上葡京"},
+                {id: "T419", name: "機場大馬路 / 永利皇宮"},
+                {id: "T317", name: "北安大馬路 / 和睦街"},
+                {id: "M9", name: "關閘廣場"}
+            ]}
+        },
+        "60": {
+            num: "60",
+            isLoop: true,
+            "to_A": { label: "外港碼頭 ↺ 司打口 (循環線)", stops: [
+                {id: "M239/3", name: "外港碼頭 (A 車道)"},
+                {id: "M265", name: "漁人碼頭會展中心"},
+                {id: "M264", name: "勵庭海景酒店"},
+                {id: "M266", name: "澳門科學館"},
+                {id: "M257", name: "新口岸 / 文化中心"},
+                {id: "M251", name: "捐血中心"},
+                {id: "M262", name: "城市日大馬路 / 夜麗園街"},
+                {id: "M182/1", name: "旅遊塔 / 行車隧道"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/2", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/2", name: "河邊新街 / 李道巷"},
+                {id: "M139/2", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M188", name: "河邊新街 / 下環"},
+                {id: "M203/1", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "M177", name: "澳門旅遊塔"},
+                {id: "M268", name: "城市日前地"},
+                {id: "M258", name: "宋玉生廣場 / 東南亞"},
+                {id: "M259", name: "孫逸仙大馬路 / 金沙"},
+                {id: "M255", name: "馬六甲街"},
+                {id: "M239/9", name: "外港碼頭 (落客區)"}
+            ]}
+        },
+        "61":{
+            num: "61",
+            "to_A": { label: "往 關閘", stops: [
+                {id: "M3/4", name: "媽閣交通樞紐"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/1", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/2", name: "河邊新街 / 李道巷"},
+                {id: "M132/2", name: "十六浦"},
+                {id: "M60", name: "青茂 / 何賢紳士馬路"},
+                {id: "M1/6", name: "關閘總站 (D 車道)"}
+            ]},
+            "to_B": { label: "往 媽閣", stops: [
+                {id: "M1/6", name: "關閘總站 (D 車道)"},
+                {id: "M67", name: "青茂口岸"},
+                {id: "M65", name: "青茂 / 青洲坊"},
+                {id: "M102", name: "船澳街"},
+                {id: "M125", name: "栢港停車場"},
+                {id: "M139/2", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M203/1", name: "媽閣廟站"},
+                {id: "M3/4", name: "媽閣交通樞紐"}
+            ]}
+        },
+        "65": {
+            num: "65",
+            isLoop: true,
+            "to_A": { label: "牧埸街 ↺ 司打口 (循環線)", stops: [
+                {id: "M18/3", name: "牧場街總站 (A 車道)"},
+                {id: "M63", name: "紀念孫中山公園"},
+                {id: "M4/2", name: "鄭觀應公立學校"},
+                {id: "M284", name: "華大新村"},
+                {id: "M16/2", name: "提督馬路 / 雅廉訪"},
+                {id: "M98", name: "高士德 / 連勝"},
+                {id: "M88", name: "高士德 / 賈伯樂"},
+                {id: "M117", name: "羅理基 / 馬六甲街"},
+                {id: "M262", name: "城市日大馬路 / 夜麗園街"},
+                {id: "M182/1", name: "旅遊塔 / 行車隧道"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/1", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/1", name: "河邊新街 / 李道巷"},
+                {id: "M139/2", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M188", name: "河邊新街 / 下環"},
+                {id: "M203/1", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "M177", name: "澳門旅遊塔"},
+                {id: "M260", name: "城市日大馬路 / 永利"},
+                {id: "M159", name: "總統酒店"},
+                {id: "M243", name: "何賢公園"},
+                {id: "M97", name: "雅廉訪 / 俾利喇"},
+                {id: "M106", name: "雅廉訪 / 聖心"},
+                {id: "M274", name: "筷子基衛生中心"},
+                {id: "M13", name: "李寶椿街"},
+                {id: "M18/3", name: "牧場街總站 (A 車道)"}
+            ]}
+        },
+        "71": {
+            num: "71",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "T550/1", name: "澳門大學總站 (A 車道)"},
+                {id: "T556", name: "澳大 / 行政樓"},
+                {id: "T557", name: "大學北"},
+                {id: "T558", name: "大學大馬路"},
+                {id: "T551/1", name: "澳大 / 研究生宿舍"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "T431", name: "西灣大橋 / 海洋大馬路"},
+                {id: "M172/7", name: "亞馬喇前地 (C 車道)"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T328", name: "東亞運馬路 / 羅斯福"},
+                {id: "T420", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T422", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "T559", name: "大學南"},
+                {id: "T552", name: "澳大 / 中央教學樓"},
+                {id: "T553", name: "澳大 / 大學展館"},
+                {id: "T554", name: "澳大 / 大學食堂"},
+                {id: "T555/2", name: "澳大 / 綜合體育館"},
+                {id: "T550/1", name: "澳門大學總站 (A 車道)"}
+            ]}
+        },
+        "71S":{
+            num: "71S",
+            "to_A": { label: "往 俾若翰街/快富楼", stops: [
+                {id: "T550/1", name: "澳門大學總站 (A 車道)"},
+                {id: "T556", name: "澳大 / 行政樓"},
+                {id: "T557", name: "大學北"},
+                {id: "T558", name: "大學大馬路"},
+                {id: "T551/1", name: "澳大 / 研究生宿舍"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/1", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/1", name: "河邊新街 / 李道巷"},
+                {id: "M137/2", name: "內港客運碼頭"},
+                {id: "M129", name: "沙梨頭街市"},
+                {id: "M213", name: "俾若翰街 / 快富樓"}
+            ]},
+            "to_B": { label: "往 澳門大學", stops: [
+                {id: "M213", name: "俾若翰街/快富樓"}, 
+                {id: "M102", name: "船澳街"}, 
+                {id: "M126", name: "林茂/信譽灣畔"},
+                {id: "M127", name: "海邊新街"}, 
+                {id: "M139/1", name: "司打口"}, 
+                {id: "M184", name: "河邊新街/街市"}, 
+                {id: "M188", name: "河邊新街/下環"}, 
+                {id: "M203/2", name: "媽閣廟站"}, 
+                {id: "M277", name: "西灣湖景大馬路/媽閣交通樞紐"},
+                {id: "T328", name: "東亞運馬路/羅斯福"}, 
+                {id: "T364/2", name: "望德聖母灣馬路/軍營"}, 
+                {id: "T394", name: "新城大馬路/威尼斯人"}, 
+                {id: "T396", name: "路氹西/金光會展"}, 
+                {id: "T424", name: "海濱圓形地/生態保護區"}, 
+                {id: "T559", name: "大學南"}, 
+                {id: "T552", name: "澳大/中央教學樓"},
+                {id: "T553", name: "澳大/大學展館"},
+                {id: "T554", name: "澳大/大學會堂"}, 
+                {id: "T555/2", name: "澳大/綜合體育館"}, 
+                {id: "T550/1", name: "澳門大學總站(A 車道）"}
+            ]}
+        },
+        "72": {
+            num: "72",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 湖畔大廈 (循環線)", stops: [
+                {id: "T550/2", name: "澳門大學總站 (A 車道)"},
+                {id: "T556", name: "澳大 / 行政樓"},
+                {id: "T557", name: "大學北"},
+                {id: "T558", name: "大學大馬路"},
+                {id: "T551/2", name: "澳大 / 研究生宿舍"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T397", name: "路氹西 / 銀河"},
+                {id: "T395", name: "新城大馬路 / 銀河"},
+                {id: "T365/1", name: "排角 / 銀河"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T408/2", name: "湖畔大廈 (A 車道)"},
+                {id: "T341", name: "聖公會中學"},
+                {id: "T432/2", name: "日昇樓"},
+                {id: "T428", name: "聚龍明珠 / 紫苑"},
+                {id: "T307", name: "宋玉生博士圓形地"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T324/2", name: "澳門運動場"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T364/2", name: "望德聖母灣馬路 / 軍營"},
+                {id: "T394", name: "新城大馬路 / 威尼斯人"},
+                {id: "T396", name: "路氹西 / 金光會展"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "T559", name: "大學南"},
+                {id: "T552", name: "澳大 / 中央教學樓"},
+                {id: "T553", name: "澳大 / 大學展館"},
+                {id: "T554", name: "澳大 / 大學食堂"},
+                {id: "T555/2", name: "澳大 / 綜合體育館"},
+                {id: "T550/2", name: "澳門大學總站 (A 車道)"}
+            ]}
+        },
+        "73": {
+            num: "73",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 黑沙環衛生中心 (循環線)", stops: [
+                {id: "T550/4", name: "澳門大學總站 (B 車道)"},
+                {id: "T556", name: "澳大 / 行政樓"},
+                {id: "T557", name: "大學北"},
+                {id: "T558", name: "大學大馬路"},
+                {id: "T551/1", name: "澳大 / 研究生宿舍"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "T431", name: "西灣大橋 / 海洋大馬路"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M247", name: "海上居"},
+                {id: "M231", name: "馬場東大馬路 / 黑沙環衛生中心"},
+                {id: "M219", name: "勞動節大馬路"},
+                {id: "M50", name: "勞動節大馬路 / 廣華"},
+                {id: "M172/7", name: "亞馬喇前地 (C 車道)"},
+                {id: "T430", name: "海洋花園 / 玫瑰苑"},
+                {id: "T328", name: "東亞運馬路 / 羅斯福"},
+                {id: "T420", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T422", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "T559", name: "大學南"},
+                {id: "T552", name: "澳大 / 中央教學樓"},
+                {id: "T553", name: "澳大 / 大學展館"},
+                {id: "T554", name: "澳大 / 大學食堂"},
+                {id: "T555/2", name: "澳大 / 綜合體育館"},
+                {id: "T550/4", name: "澳門大學總站 (B 車道)"}
+            ]}
+        },
+        "101X": {
+            num: "101X",
+            isLoop: true,
+            "to_A": { label: "港珠澳大桥邊檢大樓 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M800/8", name: "港珠澳大橋邊檢大樓 (G 車道)"},
+                {id: "M802", name: "東啟大廈"},
+                {id: "M247", name: "海上居"},
+                {id: "M225", name: "看台街 / 騎士馬路"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M21/1", name: "青洲 / 嘉應花園"},
+                {id: "M102", name: "船澳街"},
+                {id: "M126", name: "林茂 / 信譽灣畔"},
+                {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "栢港停車場"},
+                {id: "M135/1", name: "新馬路 / 大豐"},
+                {id: "M170/2", name: "殷皇子馬路"},
+                {id: "M172/1", name: "亞馬喇前地 (A 車道)"},
+                {id: "M171/2", name: "中區 / 殷皇子馬路"},
+                {id: "M134", name: "新馬路 / 華僑"},
+                {id: "M132/1", name: "十六浦"},
+                {id: "M129", name: "沙梨頭街市"},
+                {id: "M128", name: "林茂 / 澳門遊艇會"},
+                {id: "M108/1", name: "俾若翰街 / 綠楊花園"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M10", name: "台山街市"},
+                {id: "M8/2", name: "巴波沙 / 新城市"},
+                {id: "M801", name: "泰安大馬路"},
+                {id: "M800/8", name: "港珠澳大橋邊檢大樓 (G 車道)"}
+            ]}
+        },
+        "102X":{
+            num: "102X",
+            "to_A": { label: "往 横琴澳方口岸", stops: [
+                {id: "M800/7", name: "港珠澳大橋邊檢大樓 (G 車道)"},
+                {id: "M802", name: "東啟大廈"},
+                {id: "M51", name: "東北大馬路 / 廣華"},
+                {id: "M233", name: "東北大馬路 / 東華"},
+                {id: "M48", name: "慕拉士 / 飛通大廈"},
+                {id: "M52", name: "媽閣街 / 勞工事務局"},
+                {id: "M239/2", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M263", name: "仙德麗街"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "T310/2", name: "泉裕豪庭"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T324/1", name: "澳門運動場"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T420", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T422", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "T372", name: "蓮花路 / 新濠影匯"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T560/6", name: "橫琴澳方口岸"}
+            ]},
+            "to_B": { label: "往 港珠澳大桥邊檢大樓", stops: [
+                {id: "T560/6", name: "橫琴澳方口岸"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T308/3", name: "電信"},
+                {id: "M69/2", name: "葡京酒店"},
+                {id: "M159", name: "總統酒店"},
+                {id: "M242", name: "友誼馬路 / 海港街"},
+                {id: "M53", name: "水塘北角 / 勞工事務局"},
+                {id: "M55", name: "東北大馬路 / 南澳"},
+                {id: "M235/1", name: "東北大馬路 / 保利達"},
+                {id: "M801", name: "泰安大馬路"},
+                {id: "M800/7", name: "港珠澳大橋邊檢大樓 (G 車道)"}
+            ]}
+        },
+        "103": {
+            num: "103",
+            isLoop: true,
+            "to_A": { label: "氹仔客運碼頭 ↺ 黑沙環新街 (循環線)", stops: [
+                {id: "T345/2", name: "氹仔客運碼頭 (B 車道)"},
+                {id: "M800/6", name: "港珠澳大橋邊檢大樓"},
+                {id: "M802", name: "東啟大廈"},
+                {id: "M64", name: "黑沙環新街 / 南華"},
+                {id: "M206", name: "黑沙環新街 / 建華"},
+                {id: "M219", name: "勞動節大馬路"},
+                {id: "M50", name: "勞動節大馬路 / 廣華"},
+                {id: "M801", name: "泰安大馬路"},
+                {id: "M800/4", name: "港珠澳大橋邊檢大樓"},
+                {id: "T345/2", name: "氹仔客運碼頭 (B 車道)"}
+            ]}
+        },
+        "701X": {
+            num: "701X",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "T550/3", name: "澳門大學總站 (B 車道)"},
+                {id: "T560/5", name: "橫琴澳方口岸"},
+                {id: "T372", name: "蓮花路 / 新濠影匯"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/1", name: "連貫公路 / 巴黎人"},
+                {id: "T414", name: "永遠馬路 / 美獅美高梅"},
+                {id: "T415", name: "路氹新城"},
+                {id: "T384", name: "蓮花路 / 體育館馬路"},
+                {id: "T436", name: "溜冰路 / 東亞運體育館"},
+                {id: "T434", name: "機場大馬路 / 上葡京"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T398", name: "體育館大馬路 / 美獅美高梅"},
+                {id: "T400", name: "路氹東 / 新濠天地"},
+                {id: "T392", name: "霍英東馬路 / 新濠天地"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T394", name: "新城大馬路 / 威尼斯人"},
+                {id: "T396", name: "路氹西 / 金光會展"},
+                {id: "T377", name: "路氹城馬路 / 巴黎人"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T560/7", name: "橫琴澳方口岸"},
+                {id: "T550/3", name: "澳門大學總站 (B 車道)"}
+            ]}
+        },
+        "701XS": {
+            num: "701XS",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 横琴澳方口岸 (循環線)", stops: [
+                {id: "T550/3", name: "澳門大學總站 (B 車道)"},
+                {id: "T560/7", name: "橫琴澳方口岸"},
+                {id: "T550/3", name: "澳門大學總站 (B 車道)"}
+            ]}
+        },
+        "AP1": {
+            num: "AP1",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M11/8", name: "關閘總站 (A 車道)"},
+                {id: "M202/2", name: "看台街"},
+                {id: "M244", name: "中心街"},
+                {id: "M219", name: "勞動節大馬路"},
+                {id: "M50", name: "勞動節大馬路 / 廣華"},
+                {id: "M239/2", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "T316", name: "北安大馬路 / 新城区"},
+                {id: "T345/2", name: "氹仔客運碼頭 (B 車道)"},
+                {id: "T344", name: "機場倉庫"},
+                {id: "T356/2", name: "澳門機場"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T408/6", name: "湖畔大廈 (C 車道)"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "M239/1", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M64", name: "黑沙環新街 / 南華"},
+                {id: "M235/2", name: "東北大馬路 / 保利達"},
+                {id: "M247", name: "海上居"},
+                {id: "M11/8", name: "關閘總站 (A 車道)"}
+            ]}
+        },
+        "AP1X": {
+            num: "AP1X",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M248", name: "關閘東側上落客區"},
+                {id: "T316", name: "北安大馬路 / 新城區"},
+                {id: "T354", name: "北安出入境事務大樓"},
+                {id: "T356/2", name: "澳門機場"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "M247", name: "海上居"},
+                {id: "M248", name: "關閘東側上落客區"}
+            ]}
+        },
+        "H1": {
+            num: "H1",
+            isLoop: true,
+            "to_A": { label: "山頂醫院 ↺ 水坑尾 (循環線)", stops: [
+                {id: "M147", name: "山頂醫院總站"},
+                {id: "M165", name: "加思欄 / 公共衛生專科大樓"},
+                {id: "M151", name: "山頂醫院急診大樓"},
+                {id: "M150", name: "得勝斜路"},
+                {id: "M148", name: "東望洋斜巷"},
+                {id: "M153", name: "水坑尾 / 公共行政大樓"},
+                {id: "M168", name: "八角亭"},
+                {id: "M172/9", name: "亞馬喇前地 (D 車道)"},
+                {id: "M69/2", name: "葡京酒店"},
+                {id: "M164", name: "加思欄馬路"},
+                {id: "M151", name: "山頂醫院急診大樓"},
+                {id: "M147", name: "山頂醫院總站"}
+            ]}
+        },
+        "H2": {
+            num: "H2",
+            isLoop: true,
+            "to_A": { label: "俾若翰街/快富楼 ↺ 山頂醫院 (循環線)", stops: [
+                {id: "M213", name: "俾若翰街 / 快富樓"},
+                {id: "M108/2", name: "俾若翰街 / 綠楊花園"},
+                {id: "M6", name: "青茂 / 鴨涌河變電站"},
+                {id: "M65", name: "青茂 / 青洲坊"},
+                {id: "M10", name: "台山街市"},
+                {id: "M27", name: "關閘馬路 / 三角花園"},
+                {id: "M29", name: "慕拉士馬路"},
+                {id: "M36", name: "慕拉士巷"},
+                {id: "M48", name: "慕拉士 / 飛通大廈"},
+                {id: "M47", name: "新雅馬路 / 母親會"},
+                {id: "M61/2", name: "二龍喉公園"},
+                {id: "M73/1", name: "得勝花園"},
+                {id: "M270/2", name: "塔石體育館"},
+                {id: "M153", name: "水坑尾 / 公共行政大樓"},
+                {id: "M168", name: "八角亭"},
+                {id: "M164", name: "加思欄馬路"},
+                {id: "M151", name: "山頂醫院急診大樓"},
+                {id: "M54", name: "電力公司"},
+                {id: "M56", name: "望信樓 / 慕拉士政府綜合服務中心 - 2"},
+                {id: "M35/1", name: "慕拉士馬路 / 望善樓"},
+                {id: "M28/2", name: "黑沙環馬路"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M21/2", name: "青洲 / 嘉應花園"},
+                {id: "M25", name: "青洲 / 自來水公司"},
+                {id: "M213", name: "俾若翰街 / 快富樓"}
+            ]}
+        },
+        "H3": {
+            num: "H3",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 山頂醫院 (循環線)", stops: [
+                {id: "C690/2", name: "蝴蝶谷大馬路總站 (A 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "C702", name: "澳門協和醫院 / 綜合服務大樓"},
+                {id: "T425", name: "海濱圓形地 / 西堤馬路"},
+                {id: "T423", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T421", name: "皇庭海景酒店"},
+                {id: "T369", name: "基馬拉斯 / 氹仔中央公園"},
+                {id: "T308/3", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M164", name: "加思欄馬路"},
+                {id: "M151", name: "山頂醫院急診大樓"},
+                {id: "M117", name: "羅理基 / 馬六甲街"},
+                {id: "M155", name: "東方拱門"},
+                {id: "M157", name: "治安警察局"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "T370", name: "基馬拉斯 / 濠珀"},
+                {id: "T420", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T422", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T424", name: "海濱圓形地 / 生態保護區"},
+                {id: "C701", name: "澳門協和醫院"},
+                {id: "C688/2", name: "和諧廣場 / 業興大廈"},
+                {id: "C690/2", name: "蝴蝶谷大馬路總站 (A 車道)"}
+            ]}
+        },
+        "MT1": {
+            num: "MT1",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M268", name: "城市日前地"},
+                {id: "M172/13", name: "亞馬喇前地 (E 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T304", name: "氹仔大中華廣場"},
+                {id: "T310/1", name: "泉裕豪庭"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T324/1", name: "澳門運動場"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T364/1", name: "望德聖母灣馬路 / 軍營"},
+                {id: "T366", name: "望德聖母灣馬路 / 紅樹林"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T406", name: "機場圓形地 / 偉龍"},
+                {id: "T345/6", name: "氹仔客運碼頭 (A 車道)"},
+                {id: "T344", name: "機場倉庫"},
+                {id: "T356/3", name: "澳門機場"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/2", name: "偉龍 / 科技大學"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T365/1", name: "排角 / 銀河"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T325/1", name: "華寶花園"},
+                {id: "T339/1", name: "花城公園"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T308/1", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M159", name: "總統酒店"},
+                {id: "M262", name: "城市日大馬路 / 夜爾圓街"}
+            ]}
+        },
+        "MT2": {
+            num: "MT2",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 氹仔中央公園 (循環線)", stops: [
+                {id: "M268", name: "城市日前地"},
+                {id: "M172/12", name: "亞馬喇前地 (E 車道)"},
+                {id: "T330/4", name: "蘇利安圓形地"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T338", name: "海洋花園衛生中心"},
+                {id: "T326/4", name: "柯維納馬路 (A 車道)"},
+                {id: "T332/1", name: "南新花園"},
+                {id: "T331", name: "美景花園"},
+                {id: "T412", name: "氹仔中央公園 / 成都街"},
+                {id: "T352", name: "廣東大馬路 / 濠景"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/2", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫荊苑"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M159", name: "總統酒店"},
+                {id: "M262", name: "城市日大馬路 / 夜爾圓街"}
+            ]}
+        },
+        "MT3": {
+            num: "MT3",
+            isLoop: true,
+            "to_A": { label: "望廈 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "M232/2", name: "望廈總站"},
+                {id: "M238", name: "黑沙環海邊馬路"},
+                {id: "M234", name: "東北大馬路 / 海濱"},
+                {id: "M235/1", name: "東北大馬路 / 保利達"},
+                {id: "T342", name: "高勵雅馬路"},
+                {id: "T409", name: "湖畔公園"},
+                {id: "T368", name: "奧林匹克大馬路"},
+                {id: "T324/1", name: "澳門運動場"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T364/1", name: "望德聖母灣馬路 / 軍營"},
+                {id: "T366", name: "望德聖母灣馬路 / 紅樹林"},
+                {id: "T367", name: "望德聖母灣馬路 / 連貫公路"},
+                {id: "T365/1", name: "排角 / 銀河"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T408/6", name: "湖畔大廈 (C 車道)"},
+                {id: "T343", name: "海灣花園 / 海城閣"},
+                {id: "M247", name: "海上居"},
+                {id: "M231", name: "馬場東大馬路 / 黑沙環衛生中心"},
+                {id: "M230", name: "高利亞海軍上將大馬路"},
+                {id: "M232/2", name: "望廈總站"}
+            ]}
+        },
+        "MT4":{
+            num: "MT4",
+            "to_A": { label: "往 氹仔客運碼頭", stops: [
+                {id: "M11/1", name: "關閘總站 (C 車道)"},
+                {id: "M63", name: "紀念孫中山公園"},
+                {id: "M67", name: "青茂口岸"},
+                {id: "M65", name: "青茂 / 青洲坊"},
+                {id: "M102", name: "船澳街"},
+                {id: "M126", name: "林茂 / 信譽灣畔"},
+                {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "柏港停車場"},
+                {id: "M136/2", name: "粵通碼頭"},
+                {id: "M139/1", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M188", name: "河邊新街 / 下環"},
+                {id: "M203/2", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "T431", name: "西灣大橋 / 海洋大馬路"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T338", name: "海洋花園衛生中心"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T369", name: "基馬拉斯 / 氹仔中央公園"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T375", name: "連貫公路 / 新濠天地"},
+                {id: "T380", name: "連貫公路 / 倫敦人"},
+                {id: "T379", name: "連貫公路 / 巴黎人花園"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "C702", name: "澳門協和醫院 / 綜合服務大樓"},
+                {id: "T384", name: "蓮花路 / 體育館馬路"},
+                {id: "T436", name: "溜冰路 / 東亞運體育館"},
+                {id: "T434", name: "機場大馬路 / 上葡京"},
+                {id: "T419", name: "機場大馬路 / 永利皇宮"},
+                {id: "T345/3", name: "氹仔客運碼頭 (B 車道)"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "T345/3", name: "氹仔客運碼頭 (B 車道)"},
+                {id: "T356/3", name: "澳門機場"},
+                {id: "T418", name: "機場大馬路 / 輕軌車廠"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T435", name: "溜冰路 / 葡京人"},
+                {id: "T348", name: "路環發電廠"},
+                {id: "T385", name: "蓮花路 / 蓮花圓形地 - 1"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/2", name: "連貫公路 / 巴黎人"},
+                {id: "T363/2", name: "連貫公路 / 威尼斯人"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/2", name: "信虹花園"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T370", name: "基馬拉斯 / 濠珀"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫荊苑"},
+                {id: "T430", name: "海洋花園 / 玫瑰苑"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/1", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/1", name: "河邊新街 / 李道巷"},
+                {id: "M137/2", name: "內港客運碼頭"},
+                {id: "M132/2", name: "十六浦"},
+                {id: "M129", name: "沙梨頭街市"},
+                {id: "M128", name: "林茂 / 澳門遊艇會"},
+                {id: "M108/1", name: "俾若翰街 / 綠楊花園"},
+                {id: "M60", name: "青茂 / 何賢紳士馬路"},
+                {id: "M11/1", name: "關閘總站 (C 車道)"}
+            ]}
+        },
+        "MT5": {
+            num: "MT5",
+            isLoop: true,
+            "to_A": { label: "湖畔大廈 ↺ 皇朝 (循環線)", stops: [
+                {id: "T408/8", name: "湖畔大廈 (D 車道)"},
+                {id: "T311/1", name: "百利寶花園"},
+                {id: "T370", name: "基馬拉斯 / 濠珀"},
+                {id: "T351", name: "布拉干薩街"},
+                {id: "T353", name: "廣東大馬路 / 濠尚"},
+                {id: "T346", name: "廣東大馬路 / 鴻發"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "M172/16", name: "亞馬喇前地 (G 車道)"},
+                {id: "M159", name: "總統酒店"},
+                {id: "M262", name: "城市日大馬路 / 夜爾圓街"},
+                {id: "M251", name: "捐血中心"},
+                {id: "M263", name: "仙德麗街"},
+                {id: "M172/10", name: "亞馬喇前地 (D 車道)"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T352", name: "廣東大馬路 / 濠景"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T369", name: "基馬拉斯 / 氹仔中央公園"},
+                {id: "T310/2", name: "泉裕豪庭"},
+                {id: "T408/8", name: "湖畔大廈 (D 車道)"}
+            ]}
+        },
+        "N1A": {
+            num: "N1A",
+            isLoop: true,
+            "to_A": { label: "筷子基北灣 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"},
+                {id: "M60", name: "青茂 / 何賢紳士馬路"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M10", name: "台山街市"},
+                {id: "M278", name: "巴波沙 / 李寶椿街"},
+                {id: "M202/1", name: "看台街"},
+                {id: "M220", name: "祐漢街市"},
+                {id: "M219", name: "勞動節大馬路"},
+                {id: "M50", name: "勞動節大馬路 / 廣華"},
+                {id: "M239/1", name: "外港碼頭 (B 車道)"},
+                {id: "M254", name: "友誼馬路 / 行車天橋"},
+                {id: "M253", name: "宋玉生廣場 / 建興龍"},
+                {id: "M250", name: "新口岸 / 柏嘉街"},
+                {id: "M268", name: "城市日前地"},
+                {id: "M263", name: "仙德麗街"},
+                {id: "M172/3", name: "亞馬喇前地 (A 車道)"},
+                {id: "M171/2", name: "中區 / 殷皇子馬路"},
+                {id: "M134", name: "新馬路 / 華僑"},
+                {id: "M132/1", name: "十六浦"},
+                {id: "M129", name: "沙梨頭街市"},
+                {id: "M114", name: "沙梨頭海邊街"},
+                {id: "M113", name: "提督 / 紅街市"},
+                {id: "M19", name: "白朗古將軍馬路"},
+                {id: "M65", name: "青茂 / 青洲坊"},
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"}
+            ]}
+        },
+        "N1B": {
+            num: "N1B",
+            isLoop: true,
+            "to_A": { label: "筷子基北灣 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"},
+                {id: "M60", name: "青茂 / 何賢紳士馬路"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M31", name: "白朗古 / 跑狗場"},
+                {id: "M16/1", name: "提督馬路 / 雅廉訪"},
+                {id: "M111", name: "昌明花園"},
+                {id: "M112", name: "沙梨頭 / 華寶工業大廈"},
+                {id: "M127", name: "海邊新街"},
+                {id: "M125", name: "柏港停車場"},
+                {id: "M135/1", name: "新馬路 / 大豐"},
+                {id: "M170/2", name: "殷皇子馬路"},
+                {id: "M172/5", name: "亞馬喇前地 (B 車道)"},
+                {id: "M69/1", name: "葡京酒店"},
+                {id: "M159", name: "總統酒店"},
+                {id: "M154", name: "友誼馬路 / 海景花園"},
+                {id: "M242", name: "友誼馬路 / 海港街"},
+                {id: "M64", name: "黑沙環新街 / 南華"},
+                {id: "M206", name: "黑沙環新街 / 建華"},
+                {id: "M276", name: "馬場海邊馬路"},
+                {id: "M11", name: "拱形馬路 / 蓮峰廟"},
+                {id: "M12", name: "北區警司處"},
+                {id: "M21/2", name: "青洲 / 嘉應花園"},
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"}
+            ]}
+        },
+        "N2":{
+            num: "N2",
+            "to_A": { label: "往 氹仔客運碼頭", stops: [
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"},
+                {id: "M60", name: "青茂 / 何賢紳士馬路"},
+                {id: "M22", name: "青洲 / 聖德蘭學校"},
+                {id: "M10", name: "台山街市"},
+                {id: "M16/1", name: "提督馬路 / 雅廉訪"},
+                {id: "M98", name: "高士德 / 連勝"},
+                {id: "M88", name: "高士德 / 賈伯樂"},
+                {id: "M117", name: "羅理基 / 馬六甲街"},
+                {id: "M264", name: "勵庭海景酒店"},
+                {id: "M257", name: "新口岸 / 文化中心"},
+                {id: "M250", name: "新口岸 / 柏嘉街"},
+                {id: "M268", name: "城市日前地"},
+                {id: "M263", name: "仙德麗街"},
+                {id: "M172/11", name: "亞馬喇前地 (D 車道)"},
+                {id: "M187", name: "區華利前地"},
+                {id: "M199", name: "南灣湖景大馬路"},
+                {id: "M182/1", name: "旅遊塔 / 行車隧道"},
+                {id: "T431", name: "西灣大橋 / 海洋大馬路"},
+                {id: "T307", name: "宋玉生博士圓形地"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "T370", name: "基馬拉斯 / 濠珀"},
+                {id: "T325/2", name: "華寶花園"},
+                {id: "T339/2", name: "花城公園"},
+                {id: "T408/1", name: "湖畔大廈 (A 車道)"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T406", name: "機場圓形地 / 偉龍"},
+                {id: "T345/6", name: "氹仔客運碼頭 (A 車道)"}
+            ]},
+            "to_B": { label: "往 筷子基北灣", stops: [
+                {id: "T345/6", name: "氹仔客運碼頭 (A 車道)"},
+                {id: "T344", name: "機場倉庫"},
+                {id: "T356/3", name: "澳門機場"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/1", name: "信虹花園"},
+                {id: "T408/6", name: "湖畔大廈 (C 車道)"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T308/3", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "T430", name: "海洋花園 / 玫瑰苑"},
+                {id: "M176", name: "初級法院刑事大樓"},
+                {id: "M181", name: "燒灰爐"},
+                {id: "M179", name: "巴掌圍"},
+                {id: "M172/2", name: "亞馬喇前地 (A 車道)"},
+                {id: "M69/1", name: "葡京酒店"},
+                {id: "M160/2", name: "十月一號前地"},
+                {id: "M144/2", name: "水坑尾 / 天神巷"},
+                {id: "M76/2", name: "盧廉若公園"},
+                {id: "M84/2", name: "高士德 / 培正"},
+                {id: "M91", name: "高士德 / 亞利鴉架街"},
+                {id: "M99", name: "高士德 / 紅街市"},
+                {id: "M94", name: "沙梨頭南街 / 蘭花前地"},
+                {id: "M108/1", name: "俾若翰街 / 綠楊花園"},
+                {id: "M95/3", name: "沙梨頭北街 / 筷子基北灣"}
+            ]}
+        },
+        "N3": {
+            num: "N3",
+            isLoop: true,
+            "to_A": { label: "亞馬喇前地 ↺ 路環市區 (循環線)", stops: [
+                {id: "M172/8", name: "亞馬喇前地 (C 車道)"},
+                {id: "M171/2", name: "中區 / 殷皇子馬路"},
+                {id: "M142", name: "新馬路 / 金碧坊"},
+                {id: "M136/2", name: "粵通碼頭"},
+                {id: "M139/1", name: "司打口"},
+                {id: "M184", name: "河邊新街 / 街市"},
+                {id: "M188", name: "河邊新街 / 下環"},
+                {id: "M203/2", name: "媽閣廟站"},
+                {id: "M277", name: "西灣湖景大馬路 / 媽閣交通樞紐"},
+                {id: "T431", name: "西灣大橋 / 海洋大馬路"},
+                {id: "T403", name: "史伯泰 / 麗景灣"},
+                {id: "T402", name: "泉澧花園"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T375", name: "連貫公路 / 新濠天地"},
+                {id: "T380", name: "連貫公路 / 倫敦人"},
+                {id: "T379", name: "連貫公路 / 巴黎人花園"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "T355/1", name: "蓮花路停車場"},
+                {id: "C688/1", name: "和諧廣場 / 榮興大廈"},
+                {id: "C691", name: "樂居大馬路 / 居雅大廈"},
+                {id: "C652", name: "安順大廈"},
+                {id: "C655", name: "石排灣郊野公園"},
+                {id: "C657", name: "路環警察訓練營 - 1"},
+                {id: "C686", name: "路環市區 / 衛生站"},
+                {id: "C656", name: "路環警察訓練營 - 2"},
+                {id: "C654/2", name: "聯生圓形地總站"},
+                {id: "C653", name: "金峰南岸 / 金譽峰"},
+                {id: "C692", name: "樂居大馬路 / 樂群樓"},
+                {id: "C689/1", name: "和諧廣場 / 樂群樓"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T376/1", name: "連貫公路 / 巴黎人"},
+                {id: "T363/1", name: "連貫公路 / 威尼斯人"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/1", name: "信虹花園"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T308/3", name: "氹仔電訊"},
+                {id: "T300", name: "史伯泰 / 盧廉若"},
+                {id: "T330/1", name: "蘇利安圓形地"},
+                {id: "T430", name: "海洋花園 / 玫瑰苑"},
+                {id: "M198", name: "西灣湖景大馬路 / 媽閣碼頭"},
+                {id: "M183/2", name: "河邊新街 / 凱泉灣"},
+                {id: "M140/2", name: "河邊新街 / 李道巷"},
+                {id: "M137/1", name: "內港客運碼頭"},
+                {id: "M135/1", name: "新馬路 / 大豐"},
+                {id: "M170/2", name: "殷皇子馬路"},
+                {id: "M172/8", name: "亞馬喇前地 (C 車道)"}
+            ]}
+        },
+        "N5": {
+            num: "N5",
+            isLoop: true,
+            "to_A": { label: "亞馬喇前地 ↺ 蝴蝶谷大馬路 (循環線)", stops: [
+                {id: "M172/8", name: "亞馬喇前地 (C 車道)"},
+                {id: "T330/4", name: "蘇利安圓形地"},
+                {id: "T335", name: "海洋廣場"},
+                {id: "T338", name: "海洋花園衛生中心"},
+                {id: "T326/3", name: "柯維納馬路 (A 車道)"},
+                {id: "T332/2", name: "南新花園"},
+                {id: "T369", name: "基馬拉斯 / 氹仔中央公園"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T408/1", name: "湖畔大廈 (A 車道)"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T374", name: "澳門土木工程實驗室"},
+                {id: "T406", name: "機場圓形地 / 偉龍"},
+                {id: "T417", name: "科大 / 機場貨運站"},
+                {id: "T407", name: "霍英東馬路 / 永利皇宮"},
+                {id: "T399", name: "路氹東 / 永利皇宮"},
+                {id: "T433", name: "射擊路 / 上葡京"},
+                {id: "T435", name: "溜冰路 / 葡京人"},
+                {id: "T385", name: "蓮花路 / 蓮花圓形地 - 1"},
+                {id: "C688/2", name: "和諧廣場 / 榮興大廈"},
+                {id: "C690/6", name: "蝴蝶谷大馬路總站 (B 車道)"},
+                {id: "C689/2", name: "和諧廣場 / 樂群樓"},
+                {id: "C702", name: "澳門協和醫院 / 綜合服務大樓"},
+                {id: "T436", name: "溜冰路 / 東亞運體育館"},
+                {id: "T398", name: "體育館大馬路 / 美獅美高梅"},
+                {id: "T400", name: "路氹東 / 新濠天地"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/1", name: "信虹花園"},
+                {id: "T408/6", name: "湖畔大廈 (C 車道)"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T370", name: "基馬拉斯 / 濠珀"},
+                {id: "T327", name: "賽馬會"},
+                {id: "T326/2", name: "柯維納馬路 (B 車道)"},
+                {id: "T337", name: "氹仔海濱花園"},
+                {id: "T334", name: "海洋花園 / 紫荊苑"},
+                {id: "M172/8", name: "亞馬喇前地 (C 車道)"}
+            ]}
+        },
+        "N6": {
+            num: "N6",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 科技大學 (循環線)", stops: [
+                {id: "T550/4", name: "澳門大學總站 (B 車道)"},
+                {id: "T556", name: "澳大 / 行政樓"},
+                {id: "T557", name: "大學北"},
+                {id: "T558", name: "大學大馬路"},
+                {id: "T551/2", name: "澳大 / 研究生宿舍"},
+                {id: "T560/5", name: "橫琴澳方口岸"},
+                {id: "T372", name: "蓮花路 / 新濠影匯"},
+                {id: "T360", name: "連貫公路 / 新濠影匯"},
+                {id: "T378", name: "路氹城馬路 / 新濠影匯"},
+                {id: "T403", name: "蓮花海濱大馬路 / 百老匯"},
+                {id: "T401", name: "皇庭海景酒店"},
+                {id: "T361", name: "運動場 / 賽馬會"},
+                {id: "T369", name: "基馬拉斯 / 氹仔中央公園"},
+                {id: "T309", name: "泉亮花園"},
+                {id: "T313", name: "氹仔茵景園"},
+                {id: "T315", name: "氹仔 CEM 貨倉"},
+                {id: "T391", name: "霍英東馬路 / 科技大學"},
+                {id: "T358", name: "偉龍 / 科大醫院"},
+                {id: "T373/1", name: "偉龍 / 科技大學"},
+                {id: "T306", name: "氹仔嘉樂庇馬路"},
+                {id: "T314/1", name: "信虹花園"},
+                {id: "T311/2", name: "百利寶花園"},
+                {id: "T370", name: "基馬拉斯 / 濠珀"},
+                {id: "T347", name: "運動場 / 體育中心"},
+                {id: "T400", name: "蓮花海濱大馬路 / 銀河 - 1"},
+                {id: "T402", name: "蓮花海濱大馬路 / 銀河 - 2"},
+                {id: "T377", name: "路氹城馬路 / 巴黎人"},
+                {id: "T359", name: "蓮花圓形地"},
+                {id: "T355/2", name: "蓮花路停車場"},
+                {id: "T560/7", name: "橫琴澳方口岸"},
+                {id: "T559", name: "大學南"},
+                {id: "T552", name: "澳大 / 中央教學樓"},
+                {id: "T553", name: "澳大 / 大學展館"},
+                {id: "T554", name: "澳大 / 大學食堂"},
+                {id: "T555/2", name: "澳大 / 綜合體育館"},
+                {id: "T550/4", name: "澳門大學總站 (B 車道)"}
+            ]}
+        },
+    };
+
+    // --- 2. 全域狀態 ---
+    let currentBus = "1";
+    let currentDir = "to_A";
+    let busIndex = 0;
+    let isVoiceOn = false;  // 預設關閉語音
+    let isAutoPlay = true;  // 預設開啟模擬
+    let simulationTimer = null;
+
+    // --- 3. 初始化 ---
+    function init() {
+        renderSidebar();
+        switchBus("1");
+        startSimulation();
+    }
+
+    // --- 4. 渲染左側列表 ---
+    function renderSidebar() {
+        const list = document.getElementById('sidebarList');
+        list.innerHTML = '';
+        
+        // 為了範例，這裡只列出 database 中有的 key，你原本的代碼有所有 key，請保留
+        Object.keys(busDatabase).forEach(key => {
+            const bus = busDatabase[key];
+            const div = document.createElement('div');
+            div.className = `route-item ${currentBus === key ? 'active' : ''}`;
+            div.id = `item-${key}`;
+            div.onclick = () => switchBus(key);
+            
+            // 這裡顯示路線的 to_A 作為預設描述
+            div.innerHTML = `
+                <div class="r-num">${bus.num}</div>
+                <div class="r-dest">${bus.to_A.label}</div>
+            `;
+            list.appendChild(div);
+        });
+    }
+
+    // --- 5. 切換路線 ---
+    function switchBus(busKey) {
+        if (!busDatabase[busKey]) return; // 防止錯誤
+
+        // UI 更新
+        document.querySelectorAll('.route-item').forEach(item => item.classList.remove('active'));
+        const activeItem = document.getElementById(`item-${busKey}`);
+        if(activeItem) activeItem.classList.add('active');
+
+        currentBus = busKey;
+        currentDir = "to_A";
+        busIndex = 0; // 重置位置
+        
+        renderStops();
+    }
+
+    // --- 6. 核心渲染 (更新大屏與時間軸) ---
+    function renderStops() {
+        const data = busDatabase[currentBus][currentDir];
+        const stops = data.stops;
+        
+        // 更新大屏資訊
+        document.getElementById('displayRouteNum').innerText = busDatabase[currentBus].num;
+        document.getElementById('displayDirection').innerText = data.label;
+        document.getElementById('stopCount').innerText = `TOTAL STATIONS: ${stops.length}`;
+        
+        // 更新下一站顯示
+        const nextStopName = stops[busIndex]?.name || "終點站";
+        document.getElementById('displayNextStop').innerText = nextStopName;
+        
+        // 更新狀態文字
+        if (busIndex === 0) {
+            document.getElementById('displayMsg').innerText = "等待發車 Waiting for departure";
+        } else if (busIndex >= stops.length) {
+            document.getElementById('displayMsg').innerText = "行程結束 End of trip";
+        } else {
+             document.getElementById('displayMsg').innerText = `行駛中... 車速: ${Math.floor(Math.random() * 20 + 30)} km/h`;
+        }
+
+        // 渲染時間軸
+        const track = document.getElementById('stopTrack');
+        track.innerHTML = '';
+
+        stops.forEach((stop, index) => {
+            const stopEl = document.createElement('div');
+            stopEl.className = 'stop';
+            
+            // 狀態判斷
+            if (index < busIndex) {
+                stopEl.classList.add('passed');
+            } else if (index === busIndex) {
+                stopEl.classList.add('active', 'bus-here');
+            }
+
+            stopEl.innerHTML = `
+                <div class="dot"></div>
+                <div class="stop-name">${stop.name}</div>
+                <div style="font-size:0.7rem; color:#555; margin-top:5px;">${stop.id}</div>
+            `;
+            track.appendChild(stopEl);
+        });
+
+        // 自動滾動
+        const container = document.getElementById('scrollContainer');
+        const scrollOffset = Math.max(0, (busIndex - 1) * 180);
+        container.scrollTo({ left: scrollOffset, behavior: 'smooth' });
+
+        // 觸發報站 (如果不是剛載入)
+        announce(nextStopName);
+    }
+
+    // --- 7. 語音報站邏輯 ---
+    function announce(stopName) {
+        if (!isVoiceOn) return;
+        
+        window.speechSynthesis.cancel(); // 停止上一句
+        
+        let text = "";
+        if (busIndex === 0) {
+            text = `歡迎搭乘 ${busDatabase[currentBus].num} 號巴士，${document.getElementById('displayDirection').innerText}。下一站：${stopName}。`;
+        } else {
+            text = `下一站：${stopName}。請準備下車。`;
+        }
+
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'zh-HK'; // 廣東話 (若瀏覽器支援) 或 zh-TW
+        utter.rate = 0.9;
+        window.speechSynthesis.speak(utter);
+    }
+
+    // --- 8. 控制功能 ---
+    function toggleVoice() {
+        isVoiceOn = !isVoiceOn;
+        const btn = document.getElementById('voiceToggleBtn');
+        if (isVoiceOn) {
+            btn.innerHTML = "🔊 語音: 開啟";
+            btn.classList.add('active-voice');
+            // 立即測試發聲
+            const u = new SpeechSynthesisUtterance("語音報站已開啟");
+            u.lang = 'zh-HK';
+            window.speechSynthesis.speak(u);
+        } else {
+            btn.innerHTML = "🔇 語音: 關閉";
+            btn.classList.remove('active-voice');
+            window.speechSynthesis.cancel();
+        }
+    }
+
+    function toggleAutoPlay() {
+        isAutoPlay = !isAutoPlay;
+        const btn = document.getElementById('autoPlayBtn');
+        if (isAutoPlay) {
+            btn.innerHTML = "⏸ 暫停模擬";
+            startSimulation();
+        } else {
+            btn.innerHTML = "▶ 繼續模擬";
+            stopSimulation();
+        }
+    }
+
+    function manualNext() {
+        const stops = busDatabase[currentBus][currentDir].stops;
+        if (busIndex < stops.length - 1) {
+            busIndex++;
+            renderStops();
+        }
+    }
+
+    function manualPrev() {
+        if (busIndex > 0) {
+            busIndex--;
+            renderStops();
+        }
+    }
+
+    function toggleDirection() {
+        // 如果是循環線，不允許切換或邏輯不同，這裡簡化處理
+        if (busDatabase[currentBus].isLoop) {
+            // 對於循環線，通常只有一個方向，重置即可
+            busIndex = 0;
+            renderStops();
+            return;
+        }
+
+        currentDir = (currentDir === "to_A") ? "to_B" : "to_A";
+        busIndex = 0;
+        renderStops();
+    }
+
+    // --- 9. 模擬計時器 ---
+    function startSimulation() {
+        if (simulationTimer) clearInterval(simulationTimer);
+        simulationTimer = setInterval(() => {
+            if (!isAutoPlay) return;
+
+            const stops = busDatabase[currentBus][currentDir].stops;
+            
+            // 如果還沒到終點
+            if (busIndex < stops.length - 1) {
+                busIndex++;
+                renderStops();
+            } else {
+                // 到達終點，暫停一會後重置 (或保持在終點)
+                // 這裡選擇循環模擬
+                setTimeout(() => {
+                    busIndex = 0;
+                    renderStops();
+                }, 3000);
+            }
+            
+            // 更新時間
+            document.getElementById('updateTime').innerText = "UPDATE: " + new Date().toLocaleTimeString();
+        }, 6000); // 每 6 秒一站
+    }
+
+    function stopSimulation() {
+        if (simulationTimer) clearInterval(simulationTimer);
+    }
+
+    // 啟動
+    window.onload = init;
+
+</script>
+
+</body>
+</html>
